@@ -166,6 +166,36 @@ public static class PositiveClusters
         return positives.Count(s => before.PartOf(s.Id) != after.PartOf(s.Id));
     }
 
+    /// <summary>
+    /// Duyarlılık satırı için (DECISIONS 2026-11-25 madde 2): Ayardaki en az bir pozitifle AYNI kümeye düşen pozitifler.
+    /// Bölme DEĞİŞMEZ; bu küme yalnızca kilitli ve geçmiş test raporunda ikinci bir recall satırı için kullanılır.
+    /// </summary>
+    /// <param name="positives">Bütün pozitifler (ayar, test ve dışarıda kalanlar). Dışarıda kalan bir pozitif de iki pozitifi
+    /// zincirle bağlayabilir; kümeyi yalnızca bir bölmeyle sınırlamak gerçek bağları koparırdı.</param>
+    /// <param name="tuningIds">Ayar bölmesindeki pozitiflerin kimlikleri.</param>
+    /// <remarks>
+    /// <para>Kural <see cref="Edges"/> ile aynıdır, ayrı bir kural yazılmadı: Küme kuralı dondurulan kurallarla birlikte donar.</para>
+    /// <para><b>Zaman:</b> Her pozitifin anahtarları (sertifika, ad gövdesi, ağ) yalnızca KENDİ karar gününden önce bilinenle
+    /// üretilir. Bir test pozitifi, kendi kararından sonra karar verilen bir pozitif üzerinden zincirle bağlanabilir. Bu bir
+    /// tahmin değil, "aynı operatör mü" sorusunun cevabıdır; tahminlerin hiçbiri bu kümeyi görmez.</para>
+    /// </remarks>
+    public static IReadOnlySet<string> SameClusterAsTuning(
+        IReadOnlyList<Subject> positives, IReadOnlyList<Observation> observations, Func<Subject, NetworkProfile> profileOf,
+        IReadOnlySet<string> tuningIds)
+    {
+        ArgumentNullException.ThrowIfNull(positives);
+        ArgumentNullException.ThrowIfNull(tuningIds);
+        if (positives.Any(s => !s.IsPositive))
+        {
+            throw new ArgumentException("Küme kuralı yalnızca pozitiflerle çalışır.", nameof(positives));
+        }
+
+        var clusterOf = ClusterBuilder.Build(positives.Select(s => s.Id), Edges(positives, observations, profileOf));
+        var tuningClusters = tuningIds.Where(clusterOf.ContainsKey).Select(id => clusterOf[id]).ToHashSet(StringComparer.Ordinal);
+        // Ayar pozitifinin kendisi de bu kümededir; çağıran yalnızca test pozitiflerine bakar.
+        return clusterOf.Where(kv => tuningClusters.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
     /// <summary>Konsol metni. Küçük hücre kuralı ölçüm raporuyla aynı; alt satır, üst satırı küçük hücreyse yazılmaz.</summary>
     public static string ToText(ClusterAnalysis a, int minCountForRates)
     {

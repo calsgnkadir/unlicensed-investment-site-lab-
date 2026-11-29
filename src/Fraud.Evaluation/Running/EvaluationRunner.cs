@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Fraud.Evaluation.Clustering;
 using Fraud.Evaluation.Metrics;
 using Fraud.Evaluation.Model;
+using Fraud.Evaluation.Network;
 using Fraud.Evaluation.Splitting;
 
 namespace Fraud.Evaluation.Running;
@@ -45,6 +47,9 @@ public sealed record EvaluationReport(
 
     /// <summary>Eşik kümesinin (ayar bölmesi) kaynak grubuna göre sayıları: G4a, G4b. İleriye dönük testte boş (eşik yok).</summary>
     public IReadOnlyList<(string Source, int Count)> CalibrationComposition { get; init; } = [];
+
+    /// <summary>Grup sızıntısı duyarlılık satırı (DECISIONS 2026-11-25 madde 2). İleriye dönük testte yok.</summary>
+    public ClusterSensitivity? Sensitivity { get; init; }
 
     /// <summary>Konsola basılan metin. Her oranın yanında ham sayı, aralık ve sınır notu var (Kural 7).</summary>
     public string ToText()
@@ -92,6 +97,11 @@ public sealed record EvaluationReport(
         foreach (var (subgroup, recall) in RecallBySubgroup)
         {
             sb.AppendLine(Line("  " + subgroup, Format(recall)));
+        }
+
+        if (Sensitivity is { } sensitivity)
+        {
+            sb.Append(SensitivityText(Recall, sensitivity));
         }
 
         sb.AppendLine("Kontrol tabakaları (yanlış alarm = SPK listesinde olmayan alan adında alarm):");
@@ -209,6 +219,41 @@ public sealed record EvaluationReport(
         return Format(s.FalseAlarms);
     }
 
+    /// <summary>
+    /// Duyarlılık satırı: Bütün test ve "ayardaki bir pozitifle aynı kümeye düşen test pozitifleri çıkarılmış" recall yan yana.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Küçük hücre:</b> İki satır birlikte basıldığı için okuyan çıkarma yapabilir: Birim farkı çıkarılan sayıyı,
+    /// isabet farkı çıkarılanların isabetini verir. Bu yüzden ikinci satır ancak şu üçü birden küçük hücre DEĞİLSE yazılır:
+    /// çıkarılan sayı (en az 5), kalan test pozitifi (en az 5) ve çıkarılanların isabet hücresi (isabet ve tümleyeni en az 5).
+    /// Kalan küçükse çıkarılan sayısı da "-" yazılır: Toplam test pozitifi zaten basılı.</para>
+    /// <para>Fark için sayısal bir "büyük" sınırı önceden yazılmadı; rapor yalnızca farkı basar.</para>
+    /// </remarks>
+    public static string SensitivityText(RateResult recall, ClusterSensitivity s)
+    {
+        ArgumentNullException.ThrowIfNull(recall);
+        ArgumentNullException.ThrowIfNull(s);
+        var remaining = s.RecallWithout.Total;
+        // Çıkarılanların hücresi: iki satırın farkı. Hiçbir yerde basılmaz, yalnızca küçük hücre denetimi için.
+        var excludedCell = new RateResult(recall.Hits - s.RecallWithout.Hits, s.Excluded, null, null, null);
+        var showSecond = s.Excluded >= SmallCellLimit && remaining >= SmallCellLimit && !IsSmallCell(excludedCell);
+        var sb = new StringBuilder();
+        sb.AppendLine("Duyarlılık (grup sızıntısı, önceden kayıtlı; bölme değişmedi; küme kuralı PositiveClusters, ağ kenarı: "
+                      + (s.NetworkEdgesUsed ? "kullanıldı" : "ağ verisi verilmedi, yalnız sertifika ve ad gövdesi") + "):");
+        sb.AppendLine(Line("  Recall, bütün test pozitifleri", Format(recall)));
+        sb.AppendLine(Line("  Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış", showSecond
+            ? Format(s.RecallWithout)
+            : "- (küçük hücre: çıkarılan ya da kalan grup küçük; iki satırın farkından gizli sayı bulunurdu)"));
+        sb.AppendLine(Line("  Çıkarılan test pozitifi", remaining < SmallCellLimit ? "-" : Cell(s.Excluded)));
+        if (showSecond && recall.Rate is { } a && s.RecallWithout.Rate is { } b)
+        {
+            sb.AppendLine(Line("  Fark (bütün − çıkarılmış)", ((a - b) * 100).ToString("0.##", CultureInfo.InvariantCulture)
+                + " yüzde puanı. Fark büyükse bu grup sızıntısıdır: Ayardaki operatörler testte de var."));
+        }
+
+        return sb.ToString();
+    }
+
     private static string Line(string key, string value) => key + ": " + value;
 
     private static string Percent(double value) => (value * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
@@ -259,6 +304,12 @@ public sealed record EvaluationReport(
     }
 }
 
+/// <summary>Duyarlılık satırının sayıları. Birim kimliği yok.</summary>
+/// <param name="Excluded">Ayardaki bir pozitifle aynı kümeye düşen test pozitifi sayısı.</param>
+/// <param name="RecallWithout">Bu pozitifler çıkarılınca recall (aynı eşik, aynı tahminler).</param>
+/// <param name="NetworkEdgesUsed">Küme kuralında ağ kenarı kullanıldı mı (ağ verisi verildi mi).</param>
+public sealed record ClusterSensitivity(int Excluded, RateResult RecallWithout, bool NetworkEdgesUsed);
+
 /// <summary>
 /// Bütün hat: referans → bölme → eşik (yalnızca ayarda) → test tahminleri → metrikler.
 /// </summary>
@@ -274,7 +325,8 @@ public static class EvaluationRunner
     /// geçmiş veri testinde kabul edilir; kilitli testte eşik her zaman kuralla seçilir.</param>
     public static EvaluationReport Run(
         EvaluationConfig config, EvaluationMode mode, IReadOnlyList<Subject> subjects, IReadOnlyList<Observation> observations,
-        ISignal signal, LockedRunTicket? lockTicket = null, DateTimeOffset? now = null, double? fixedThreshold = null)
+        ISignal signal, LockedRunTicket? lockTicket = null, DateTimeOffset? now = null, double? fixedThreshold = null,
+        Func<Subject, NetworkProfile>? networkProfileOf = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(subjects);
@@ -325,7 +377,35 @@ public static class EvaluationRunner
         var predictions = test.ToDictionary(s => s.Id, s => Predictor.Predict(signal, s, ObservationsOf(s), threshold), StringComparer.Ordinal);
 
         return Report(config, mode, signal.Name, threshold, calibration.Count, assignment, split, test, observations, predictions, lockTicket, at)
-            with { CalibrationComposition = CompositionOf(calibration) };
+            with
+            {
+                CalibrationComposition = CompositionOf(calibration),
+                Sensitivity = SensitivityOf(config, all, split, test, observations, predictions, networkProfileOf),
+            };
+    }
+
+    /// <summary>
+    /// Duyarlılık satırının sayıları (DECISIONS 2026-11-25 madde 2). Eşik ve tahminler DEĞİŞMEZ: Aynı tahminlerle recall,
+    /// yalnızca daha küçük bir test pozitifi kümesinde yeniden hesaplanır. Kontroller çıkarılmaz (soru pozitif tarafındadır).
+    /// </summary>
+    /// <param name="networkProfileOf">Ağ kenarları için her pozitifin karar gününden önceki ağ özeti. Boşsa ağ kenarı yok
+    /// (rapor bunu yazar); sertifika ve ad gövdesi kenarları yine kullanılır.</param>
+    private static ClusterSensitivity SensitivityOf(
+        EvaluationConfig config, IReadOnlyList<Subject> all, SplitResult split, List<Subject> test, IReadOnlyList<Observation> observations,
+        Dictionary<string, Prediction> predictions, Func<Subject, NetworkProfile>? networkProfileOf)
+    {
+        // Bütün pozitifler kümelenir (yalnızca ayar ve test değil): Dışarıda kalan bir pozitif de iki pozitifi zincirle bağlayabilir.
+        var positives = all.Where(s => s.IsPositive && s.ReferenceTime is not null).ToList();
+        var tuning = positives.Where(s => split.PartOf(s.Id) == SplitPart.Tuning).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        var profileOf = networkProfileOf ?? (s => new NetworkProfile(s.Id, NetworkIndex.AsOf(s), null, [], []));
+        var tied = PositiveClusters.SameClusterAsTuning(positives, observations, profileOf, tuning);
+
+        var excluded = test.Count(s => s.IsPositive && tied.Contains(s.Id));
+        var reduced = test.Where(s => !(s.IsPositive && tied.Contains(s.Id))).ToList();
+        var (recallWithout, _, _, _) = MetricsCalculator.Compute(new MetricsInput(
+            reduced, predictions, config.BaseRate, config.DailyNewDomains, config.MinCountForRates, config.BootstrapIterations,
+            config.Seed + "|sensitivity"));
+        return new ClusterSensitivity(excluded, recallWithout, networkProfileOf is not null);
     }
 
     /// <summary>

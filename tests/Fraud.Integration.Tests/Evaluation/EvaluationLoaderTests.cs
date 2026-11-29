@@ -258,6 +258,38 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
     }
 
     [Fact]
+    public async Task Eval_run_report_carries_the_sensitivity_row_and_says_whether_network_edges_were_used()
+    {
+        // DECISIONS 2026-11-25 madde 2: Geçmiş ve kilitli test raporunda ikinci recall satırı. Ağ verisi komut satırında
+        // her zaman verilir (Program.cs); burada iki hâl de denenir. Ağa istek atılmaz, yalnızca tablolar okunur.
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedAsync(db, ct);
+        var kontrol = Domain("kontrol-a.example");
+        db.Domains.Add(kontrol);
+        db.ControlMembers.Add(new Fraud.Domain.Control.ControlMember(kontrol, Fraud.Domain.Control.ControlGroup.G4b, Fraud.Domain.Control.SamplingFrame.N,
+            Now, "2026-W05", "kontrol-g4b-2026-W05", null, "kontrol-g4b-2026-w05", firstCertificateAt: new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero)));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        var repo = TempRepo();
+        var config = Path.Combine(_dir, "eval.json");
+        await File.WriteAllTextAsync(config, """{ "bootstrapIterations": 100, "signal": { "name": "random" } }""", ct);
+
+        using var withNetwork = new StringWriter();
+        Assert.Equal(0, await EvaluationCommands.EvalRunAsync(db, new PublicSuffixDomainNormalizer(),
+            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), withNetwork, ct, repo,
+            new Fraud.Collectors.RipeStat.RipeStatOptions().CdnAsns, _ => true));
+        using var withoutNetwork = new StringWriter();
+        Assert.Equal(0, await EvaluationCommands.EvalRunAsync(db, new PublicSuffixDomainNormalizer(),
+            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), withoutNetwork, ct, repo));
+
+        Assert.Contains("ağ kenarı: kullanıldı", withNetwork.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış", withNetwork.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ağ verisi verilmedi", withoutNetwork.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("example", withNetwork.ToString() + withoutNetwork, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Eval_run_refuses_brand_signal_without_the_private_list()
     {
         var ct = TestContext.Current.CancellationToken;

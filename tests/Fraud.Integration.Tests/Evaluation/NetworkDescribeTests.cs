@@ -139,6 +139,70 @@ public sealed class NetworkDescribeTests(PostgresFixture postgres) : IDisposable
     }
 
     [Fact]
+    public async Task After_decision_section_is_separate_labelled_and_uses_one_common_window()
+    {
+        // DECISIONS 2026-11-24 "Karardan sonraki ağ durumu": 12 pozitif karardan önce çözülüyor, karardan sonra 6'sı NXDOMAIN.
+        // 10 kontrolün tek ölçümü referanslarından sonra. Karardan sonraki sayılar sinyal bölümüne hiç karışmamalı.
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var url = new Uri("https://bulten.example/2026-30");
+        var after = new DateTimeOffset(2026, 11, 18, 9, 0, 0, TimeSpan.Zero);
+        var positives = Enumerable.Range(1, 12).Select(i => Domain("poz-" + Two(i) + ".example")).ToList();
+        var controls = Enumerable.Range(1, 10).Select(i => Domain("kontrol-" + Two(i) + ".example")).ToList();
+        db.Domains.AddRange(positives);
+        db.Domains.AddRange(controls);
+        foreach (var p in positives)
+        {
+            db.OfficialActions.Add(new OfficialAction(p, OfficialActionSource.SpkBulletin, "2026/30", DecisionDay, OfficialActionCategory.Other, url, p.Host, Now));
+        }
+
+        await db.SaveChangesAsync(ct);
+        foreach (var c in controls)
+        {
+            db.ControlMembers.Add(new ControlMember(c, ControlGroup.G4a, null, Now, null, "kontrol-g4a-it", "X1", "kontrol-g4a",
+                firstCertificateAt: new DateTimeOffset(2026, 9, 1, 0, 0, 0, TimeSpan.Zero)));
+            db.DnsSnapshots.Add(Doh(c.Id, after, "A", new DnsAnswer("A", "203.0.113.1", 300)));
+        }
+
+        for (var i = 0; i < positives.Count; i++)
+        {
+            db.DnsSnapshots.Add(Doh(positives[i].Id, Before, "A", new DnsAnswer("A", "198.51.100.1", 300)));
+            db.DnsSnapshots.Add(i < 6
+                ? new DnsSnapshot(positives[i].Id, after, "test-lab", "cloudflare", DnsTransport.Doh, "A", 3, DnsOutcome.NxDomain, DnsErrorKind.None, [], null, false, 10, 1, false)
+                : Doh(positives[i].Id, after, "A", new DnsAnswer("A", "198.51.100.1", 300)));
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        var config = Path.Combine(_dir, "eval.json");
+        var repo = TempRepo();
+        await File.WriteAllTextAsync(config, """{ "controlReference": "FirstCertificate", "bootstrapIterations": 100 }""", ct);
+        using var output = new StringWriter();
+
+        Assert.Equal(0, await NetworkCommands.DescribeAsync(
+            db, new PublicSuffixDomainNormalizer(), new RipeStatOptions().CdnAsns, EvaluationCommands.ParseArgs(["--config", config]),
+            output, repo, _ => true, ct, Now));
+        var text = output.ToString();
+        var heading = text.IndexOf(NetworkCommands.AfterHeading, StringComparison.Ordinal);
+        Assert.Contains("sinyal değil, yalnızca betimleme", NetworkCommands.AfterHeading, StringComparison.Ordinal);
+        Assert.True(heading > text.IndexOf("Pozitif kümeleri", StringComparison.Ordinal), "Karardan sonraki bölüm sinyal ve küme bölümlerinden sonra gelmeli.");
+        var signal = text[..heading];
+        var described = text[heading..];
+
+        // Sinyal bölümü: Karardan sonraki NXDOMAIN görünmez; kontrollerin ölçümü referanstan sonra olduğu için tabanları küçük.
+        Assert.Contains("Grup Positive: birim=12, taban (DNS kaydı bilinen)=12", signal, StringComparison.Ordinal);
+        Assert.Contains("NXDOMAIN: <5/12", signal, StringComparison.Ordinal);
+        Assert.Contains("Grup ControlRandom / None: birim=10, taban (DNS kaydı bilinen)=<5", signal, StringComparison.Ordinal);
+        // Karardan sonra: aynı pencere (2026-11-12 – 2026-11-18) iki grup için de.
+        Assert.Contains("2026-11-12 – 2026-11-18", described, StringComparison.Ordinal);
+        Assert.Contains("NXDOMAIN: 6/12", described, StringComparison.Ordinal);
+        Assert.Contains("Grup ControlRandom / None: birim=10, taban (DNS kaydı bilinen)=10", described, StringComparison.Ordinal);
+        Assert.Contains("sinyal değil", described, StringComparison.Ordinal);
+        Assert.DoesNotContain(".example", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("198.51.100", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Missing_config_is_a_usage_error_and_touches_nothing()
     {
         using var output = new StringWriter();

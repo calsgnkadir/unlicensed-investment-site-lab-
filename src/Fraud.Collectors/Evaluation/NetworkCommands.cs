@@ -83,9 +83,45 @@ public static class NetworkCommands
         var clusters = PositiveClusters.Analyze(positives, data.Observations, index.ProfileOf, config);
         sb.Append(PositiveClusters.ToText(clusters, config.MinCountForRates));
         sb.AppendLine();
+
+        // 4) Karardan sonraki ağ durumu (DECISIONS 2026-11-24). Sinyal tablolarından AYRI ve en sonda: Okuyan bu sayıları
+        // tespit sonucu sanmasın. Aynı birimler, aynı küçük hücre ve "10'dan az birimde oran yok" kuralı; yalnızca ölçüm günü farklı.
+        sb.Append(AfterSection(subjects, index, config, at));
+        sb.AppendLine();
         sb.AppendLine("Bu bir yatırım tavsiyesi değildir.");
 
         await output.WriteAsync(sb.ToString()).ConfigureAwait(false);
         return 0;
+    }
+
+    /// <summary>Başlık: karar kuralı bu ifadeyi birebir ister.</summary>
+    public const string AfterHeading = "== Karardan sonraki ağ durumu: sinyal değil, yalnızca betimleme ==";
+
+    /// <summary>
+    /// "Karardan sonra" bölümü. Her birim için ortak 7 günlük penceredeki, referans gününden sonraki son DoH ölçüm günü
+    /// (<see cref="NetworkIndex.ProfileAfter"/>). Penceresi olmayan birim tabana girmez; "kayıt yok" sayılmaz.
+    /// </summary>
+    internal static string AfterSection(IReadOnlyList<Subject> subjects, NetworkIndex index, EvaluationConfig config, DateTimeOffset at)
+    {
+        var c = CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.AppendLine(AfterHeading);
+        sb.AppendLine("Bu bölümdeki hiçbir sayı tespit, erken uyarı ya da precision sonucu değildir. Ölçüm SPK kararından (kontrolde referanstan) SONRA yapıldı;");
+        sb.AppendLine("engel kararının kendisi DNS'i değiştirmiş olabilir. Yukarıdaki sinyal tablolarıyla birleştirilmez.");
+        var window = index.CommonAfterWindow(at);
+        if (window is null)
+        {
+            sb.AppendLine("Ölçüm penceresi: - (DoH ölçümü yok)");
+            return sb.ToString();
+        }
+
+        sb.AppendLine(string.Create(c,
+            $"Ölçüm penceresi (bütün gruplar için aynı, UTC): {window.FirstDay:yyyy-MM-dd} – {window.LastDay:yyyy-MM-dd} ({NetworkIndex.AfterWindowDays} gün, verideki son DoH ölçüm gününde biter)."));
+        sb.AppendLine("Kural: Her birim için pencere içindeki, referans gününden sonraki SON ölçüm günü. Karar günü hiçbir bölüme girmez. ASN ve port: aynı IP için karardan sonraki en son kayıt.");
+        sb.AppendLine("Taban: pencerede DNS kaydı olan birim. Penceresi olmayan birim 'kayıt yok' sayılmaz, tabana girmez. Küçük hücre ve oran kuralı yukarıdakiyle aynı.");
+        sb.AppendLine();
+        var rows = NetworkDescription.Compute(subjects, s => index.ProfileAfter(s, window), config, seedScope: "after|");
+        sb.Append(NetworkDescription.ToText(rows, config.MinCountForRates, NetworkDescription.Limits.DnsAfter));
+        return sb.ToString();
     }
 }

@@ -86,11 +86,86 @@ public sealed class NetworkIndex
 
     public NetworkProfile ProfileOf(Subject subject)
     {
+        // Sinyal bölümü: alt sınır yok, üst sınır görünüm anı. Davranış "sonra" bölümü eklenmeden önceki ile aynı.
         var asOf = AsOf(subject);
-        var known = _dns.GetValueOrDefault(subject.Id, []).Where(f => f.QueriedAt <= asOf).ToList();
+        return Build(subject.Id, asOf, DateTimeOffset.MinValue, asOf, window: null);
+    }
+
+    /// <summary>
+    /// "Karardan sonra" bölümünün ortak ölçüm penceresi gün sayısı (DECISIONS 2026-11-24 "Karardan sonraki ağ durumu").
+    /// </summary>
+    /// <remarks>
+    /// Neden 7: InternetDB verisi haftalıktır; DNS her gün ölçülür ama ağ servisi bazı günler durur (ör. kontrol kurulumu).
+    /// Bir hafta, kaçan birkaç günü tolere eder ve bütün birimleri yine aynı haftaya bağlar. Sayı sonuç görülmeden yazıldı.
+    /// </remarks>
+    public const int AfterWindowDays = 7;
+
+    /// <summary>
+    /// Ortak "sonra" penceresi: Veride <paramref name="until"/>'den önceki son DoH ölçüm gününde biten
+    /// <see cref="AfterWindowDays"/> günlük UTC gün aralığı. Hiç ölçüm yoksa <c>null</c>.
+    /// </summary>
+    /// <remarks>
+    /// Neden ortak pencere (birim başına "karardan sonraki ilk ölçüm" değil): Karar kuralı "kontrol grupları için aynı ölçüm
+    /// dönemi" ister. Birim başına ilk ölçüm seçilseydi, Ocak'ta karar verilen pozitif ile dün karar verilen pozitif farklı
+    /// haftalarda ölçülürdü; kontrollerin ölçüm günü de pozitiflerinkinden ayrılırdı. O zaman fark, siteden değil takvimden
+    /// gelebilirdi. Ortak pencerede herkes aynı haftada ölçülür. Pencerenin sonu bir sonuca değil, yalnızca ölçüm tarihine bakar.
+    /// </remarks>
+    public AfterWindow? CommonAfterWindow(DateTimeOffset until)
+    {
+        var days = Data.Dns.Where(f => f.QueriedAt <= until).Select(UtcDay).ToList();
+        if (days.Count == 0)
+        {
+            return null;
+        }
+
+        var last = days.Max();
+        return new AfterWindow(last.AddDays(-(AfterWindowDays - 1)), last, until);
+    }
+
+    /// <summary>
+    /// "Karardan sonra" bölümünün alt sınırı: referans gününün ertesi TR günü başı (00:00, UTC+3).
+    /// </summary>
+    /// <remarks>
+    /// Neden karar gününün kendisi yok: Bülten gün içinde yayımlanır; o günkü ölçüm engelden önce de sonra da olabilir.
+    /// Sinyal bölümü de bu günü görmez (görünüm anı bir önceki günün sonu). Böylece karar günü iki bölümün hiçbirine girmez.
+    /// </remarks>
+    public static DateTimeOffset AfterFrom(Subject subject)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        var reference = subject.ReferenceTime ?? throw new ArgumentException("Referans zamanı olmayan birimin 'sonra' görünümü yok.", nameof(subject));
+        return DayGrid.DayStart(reference).AddDays(1);
+    }
+
+    /// <summary>
+    /// "Karardan sonra" ağ özeti (sinyal DEĞİL). Ortak penceredeki, referans gününden sonraki SON ölçüm günü kullanılır.
+    /// </summary>
+    /// <remarks>
+    /// <para>DNS: Sorgu anı <see cref="AfterFrom"/> ile <see cref="AfterWindow.Until"/> arasında ve UTC günü pencere içinde.
+    /// Pencerede birden çok gün varsa en sonuncusu alınır (sinyal bölümündeki "son ölçüm günü" kuralıyla aynı).</para>
+    /// <para>ASN ve port: Aynı IP için <see cref="AfterFrom"/> ile <see cref="AfterWindow.Until"/> arasındaki en son kayıt.
+    /// Pencereyle sınırlanmaz, çünkü InternetDB haftalıktır ve pencereye düşmeyebilir; ama karardan önceki kayıt hiç kullanılmaz.</para>
+    /// </remarks>
+    public NetworkProfile ProfileAfter(Subject subject, AfterWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(window);
+        return Build(subject.Id, window.Until, AfterFrom(subject), window.Until, window);
+    }
+
+    private static DateOnly UtcDay(DnsFact f) => DateOnly.FromDateTime(f.QueriedAt.UtcDateTime);
+
+    /// <summary>
+    /// Ortak kural: [<paramref name="from"/>, <paramref name="to"/>] aralığında sorgulanmış kayıtlardan son ölçüm günü.
+    /// <paramref name="window"/> verilirse yalnızca o UTC günleri.
+    /// </summary>
+    private NetworkProfile Build(string subjectId, DateTimeOffset asOf, DateTimeOffset from, DateTimeOffset to, AfterWindow? window)
+    {
+        var known = _dns.GetValueOrDefault(subjectId, [])
+            .Where(f => f.QueriedAt >= from && f.QueriedAt <= to && (window is null || window.Contains(UtcDay(f))))
+            .ToList();
         if (known.Count == 0)
         {
-            return new NetworkProfile(subject.Id, asOf, null, [], []);
+            return new NetworkProfile(subjectId, asOf, null, [], []);
         }
 
         // Son ölçüm günü (UTC günü, dns_snapshots.measured_on ile aynı).
@@ -104,7 +179,7 @@ public sealed class NetworkIndex
             .SelectMany(f => f.Ips)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
-            .Select(ip => ViewOf(ip, asOf))
+            .Select(ip => ViewOf(ip, from, to))
             .ToList();
         var ns = day
             .Where(f => f.QueryType == "NS" && StateOf(f) == DnsState.Resolves)
@@ -112,7 +187,7 @@ public sealed class NetworkIndex
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
-        return new NetworkProfile(subject.Id, asOf, state, ips, ns);
+        return new NetworkProfile(subjectId, asOf, state, ips, ns);
     }
 
     /// <summary>Tek bir sorgunun sonucu. Saklanan sonuç türünden doğrudan çıkar; yorum yok.</summary>
@@ -139,11 +214,18 @@ public sealed class NetworkIndex
         return (length == 3 ? "v4:" : "v6:") + Convert.ToHexStringLower(bytes.AsSpan(0, length));
     }
 
-    private IpView ViewOf(string ip, DateTimeOffset asOf)
+    private IpView ViewOf(string ip, DateTimeOffset from, DateTimeOffset to)
     {
-        // Görünüm anından önceki EN SON kayıt. Sonraki kayıtlar hiç okunmaz.
-        var asn = _asn.GetValueOrDefault(ip, []).Where(f => f.QueriedAt <= asOf).MaxBy(f => f.QueriedAt);
-        var port = _ports.GetValueOrDefault(ip, []).Where(f => f.QueriedAt <= asOf).MaxBy(f => f.QueriedAt);
+        // Aralıktaki EN SON kayıt. Üst sınırdan sonraki kayıtlar hiç okunmaz (sinyal bölümünde üst sınır görünüm anıdır).
+        var asn = _asn.GetValueOrDefault(ip, []).Where(f => f.QueriedAt >= from && f.QueriedAt <= to).MaxBy(f => f.QueriedAt);
+        var port = _ports.GetValueOrDefault(ip, []).Where(f => f.QueriedAt >= from && f.QueriedAt <= to).MaxBy(f => f.QueriedAt);
         return new IpView(ip, BlockOf(ip), asn?.Asns ?? [], asn?.CdnOrCloud, port?.Listed, port?.Ports ?? []);
     }
+}
+
+/// <summary>"Karardan sonra" bölümünün ortak ölçüm penceresi (UTC günleri, iki uç dahil).</summary>
+/// <param name="Until">Değerlendirme anı: Bundan sonra sorgulanmış kayıt okunmaz.</param>
+public sealed record AfterWindow(DateOnly FirstDay, DateOnly LastDay, DateTimeOffset Until)
+{
+    public bool Contains(DateOnly day) => day >= FirstDay && day <= LastDay;
 }

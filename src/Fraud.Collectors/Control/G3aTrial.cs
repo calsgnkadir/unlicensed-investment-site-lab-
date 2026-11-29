@@ -30,6 +30,17 @@ public sealed record G3aTrialResult(DateTimeOffset At, IReadOnlyList<G3aAttemptC
 {
     /// <summary>"basladi" (ilk sorgudan önce yazılır) ya da "bitti". "basladi" kalan kayıt da kullanılmış sayılır.</summary>
     public string Status { get; init; } = "bitti";
+
+    /// <summary>
+    /// Her denemede cevabın TOPLAM sertifika satırı (ayrıştırılan + atlanan), aya bakılmadan. Hata ya da bozuk cevapta <c>null</c>:
+    /// satır sayısı bilinmiyor, 0 yazılmaz. Alan adı yok, yalnızca sayı.
+    /// </summary>
+    /// <remarks>
+    /// Neden: <see cref="MonthDomains"/> = 0 iki şey olabilir: crt.sh boş cevap verdi (0 satır) ya da cevap doluydu ama hedef
+    /// ayda sertifika yoktu. İkisi farklı sorunlardır (kaynak mı, ay seçimi mi). 2026-11-29'dan önceki kayıtlarda bu alan yok
+    /// (boş liste); o kayıt değiştirilmez.
+    /// </remarks>
+    public IReadOnlyList<int?> ResponseRows { get; init; } = [];
 }
 
 /// <summary>
@@ -99,21 +110,26 @@ public static class G3aTrial
 
         var classes = new List<G3aAttemptClass>();
         var counts = new List<int>();
+        var rows = new List<int?>();
         for (var i = 0; i < Attempts; i++)
         {
-            var (cls, domains) = Classify(await fetch(QueryUri(term), cancellationToken).ConfigureAwait(false), month, ctx);
+            var response = await fetch(QueryUri(term), cancellationToken).ConfigureAwait(false);
+            var (cls, domains) = Classify(response, month, ctx);
             classes.Add(cls);
             counts.Add(domains);
+            rows.Add(ResponseRowCount(response));
         }
 
+        // Başarı kuralı değişmedi: Satır sayısı yalnızca kayda yazılır, sınıfı ve "geçti" kararını etkilemez.
         var passed = classes.Count(c => c == G3aAttemptClass.Passed) >= 2;
-        var result = new G3aTrialResult(now, classes, counts, passed) { Status = "bitti" };
+        var result = new G3aTrialResult(now, classes, counts, passed) { Status = "bitti", ResponseRows = rows };
         await File.WriteAllBytesAsync(file, JsonSerializer.SerializeToUtf8Bytes(result), cancellationToken).ConfigureAwait(false);
 
         // Sonuçlar yalnızca üç deneme bitince basılır.
         for (var i = 0; i < Attempts; i++)
         {
-            await ctx.Output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Deneme {i + 1}: {classes[i]}, hedef ayda kayıtlı alan adı={counts[i]}."))
+            await ctx.Output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+                    $"Deneme {i + 1}: {classes[i]}, hedef ayda kayıtlı alan adı={counts[i]}, cevaptaki sertifika satırı={(rows[i] is { } n ? n.ToString(CultureInfo.InvariantCulture) : "bilinmiyor (hata)")}."))
                 .ConfigureAwait(false);
         }
 
@@ -158,6 +174,22 @@ public static class G3aTrial
             .Distinct(StringComparer.Ordinal)
             .Count();
         return (domains >= MinDomains ? G3aAttemptClass.Passed : G3aAttemptClass.TooFew, domains);
+    }
+
+    /// <summary>
+    /// Cevaptaki toplam sertifika satırı (ayrıştırılan + atlanan). HTTP hatası ya da geçersiz JSON: <c>null</c>, çünkü bu
+    /// durumda "kaç satır vardı" bilinmez; 0 yazmak hatayı "boş cevap" gibi gösterirdi.
+    /// </summary>
+    public static int? ResponseRowCount(HttpFetchResult response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (!response.IsSuccess)
+        {
+            return null;
+        }
+
+        var parsed = CrtShResponseParser.Parse(response.Body ?? []);
+        return parsed.IsValid ? parsed.Certificates.Count + parsed.Skipped : null;
     }
 
     /// <summary>Ayar bölümündeki (2026/1–2026/18) pozitiflerin ilk sertifika ayları (yyyy-MM).</summary>

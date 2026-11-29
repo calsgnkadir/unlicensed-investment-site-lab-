@@ -339,6 +339,9 @@ ateşlenmezdi (THREAT_MODEL M3). Bunun için iki parça var:
 - `./status.sh --check`: Hiçbir şey basmaz, yalnızca tek satır özet ve çıkış kodu verir. 0 temiz; 1 ateşlenen uyarı
   (adlarıyla) veya beklenmeyen yayımlanan Docker portu; 2 Prometheus'a ulaşılamıyor ya da `Watchdog` yok; 3 bir
   konteyner çalışmıyor veya sağlıksız. Birden fazla sorun varsa öncelik 2 > 3 > 1, özet hepsini yazar. Alan adı ve IP basmaz.
+  Kontrol kurulumu sırasında (`tools` servisinin `run` konteyneri çalışıyorken) durdurulmuş `network` servisi beklenen
+  durumdur (crt.sh kilidi, "Kurma sırası"). Bu 3 sayılmaz: Özet "bilgi: kontrol kurulumu çalışıyor" diye yazar, kod
+  değişmez (başka sorun yoksa 0). Sağlıksız ya da hiç olmayan `network` yine 3'tür.
 - `deploy/windows/fraud-lab-check.ps1` (Windows PowerShell 5.1, harici modül yok): `wsl.exe -d Ubuntu --exec bash -lc
   '~/fraud-lab/deploy/linux/status.sh --check'` çağırır. Kod 0 değilse veya WSL/Ubuntu 120 saniyede cevap vermezse
   Windows'un yerleşik bildirimini gösterir (başlık + özet). Aynı durum saatte en fazla bir kez tekrarlanır; sorun

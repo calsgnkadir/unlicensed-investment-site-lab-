@@ -1,10 +1,12 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Fraud.Domain.DomainNames;
 using Fraud.Evaluation;
 using Fraud.Evaluation.Commitments;
 using Fraud.Evaluation.Model;
+using Fraud.Evaluation.Network;
 using Fraud.Evaluation.Running;
 using Fraud.Signals;
 using Fraud.Infrastructure.DomainNames;
@@ -27,10 +29,12 @@ public static class EvaluationCommands
     /// [--commit &lt;sha&gt;] [--allow-rerun true --reason &lt;metin&gt;]</c>;
     /// <c>eval-run --mode Prospective --config &lt;dosya&gt; --commit &lt;sha&gt; --commitment &lt;açık dosya&gt; --opening &lt;açıklama dosyası&gt;</c>
     /// </summary>
+    /// <param name="cdnAsns">RIPEstat CDN/bulut listesi. <paramref name="isAllowedIp"/> ile birlikte verilirse duyarlılık satırının
+    /// küme kuralı ağ kenarlarını da kullanır (net-describe ile aynı yükleyici). Verilmezse rapor "ağ verisi verilmedi" yazar.</param>
     public static Task<int> EvalRunAsync(
         FraudDbContext db, IDomainNameNormalizer normalizer, IReadOnlyDictionary<string, string?> args, TextWriter output,
-        CancellationToken cancellationToken, RepoContext? repo = null) =>
-        EvalRunCoreAsync(db, normalizer, args, output, repo, testHooks: null, cancellationToken);
+        CancellationToken cancellationToken, RepoContext? repo = null, IDictionary<long, string>? cdnAsns = null, Func<IPAddress, bool>? isAllowedIp = null) =>
+        EvalRunCoreAsync(db, normalizer, args, output, repo, testHooks: null, cancellationToken, cdnAsns, isAllowedIp);
 
     /// <summary>
     /// YALNIZCA testler (InternalsVisibleTo): Kendi TSA kökünü ve kökün commit tarihini veren, temiz derleme denetimini
@@ -41,7 +45,8 @@ public static class EvaluationCommands
 
     internal static async Task<int> EvalRunCoreAsync(
         FraudDbContext db, IDomainNameNormalizer normalizer, IReadOnlyDictionary<string, string?> args, TextWriter output,
-        RepoContext? repo, TestHooks? testHooks, CancellationToken cancellationToken)
+        RepoContext? repo, TestHooks? testHooks, CancellationToken cancellationToken,
+        IDictionary<long, string>? cdnAsns = null, Func<IPAddress, bool>? isAllowedIp = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -142,7 +147,17 @@ public static class EvaluationCommands
         }
         else
         {
-            report = EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket);
+            // Duyarlılık satırının küme kuralı (DECISIONS 2026-11-25 madde 2) ağ kenarlarını da kullanır. Ağ kayıtları
+            // net-describe'daki yükleyiciyle okunur; her pozitif yalnızca karar gününden önce sorgulanmış kaydı görür.
+            Func<Subject, NetworkProfile>? profileOf = null;
+            if (cdnAsns is not null && isAllowedIp is not null)
+            {
+                var network = await new NetworkDataLoader(db, normalizer, cdnAsns, isAllowedIp)
+                    .LoadAsync(NetworkDataLoader.SubjectIdsByName(data.Observations), cancellationToken).ConfigureAwait(false);
+                profileOf = new NetworkIndex(network).ProfileOf;
+            }
+
+            report = EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket, networkProfileOf: profileOf);
         }
 
         await output.WriteAsync(report.ToText()).ConfigureAwait(false);

@@ -284,7 +284,10 @@ switch (command)
             EvaluationCommands.ParseArgs(args.Skip(1).ToArray()),
             Console.Out,
             stop.Token,
-            RepoContext.Find(gitPath: builder.Configuration["Git:Path"])).ConfigureAwait(false);
+            RepoContext.Find(gitPath: builder.Configuration["Git:Path"]),
+            // Duyarlılık satırının ağ kenarları: net-describe ile aynı CDN/bulut listesi ve IP süzgeci. Ağa istek atılmaz.
+            scope.ServiceProvider.GetRequiredService<Fraud.Collectors.RipeStat.RipeStatOptions>().CdnAsns,
+            IpTargetFilter.PublicOnly.IsAllowed).ConfigureAwait(false);
     }
 
     case "net-describe":

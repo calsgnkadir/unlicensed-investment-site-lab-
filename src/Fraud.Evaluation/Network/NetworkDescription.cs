@@ -65,8 +65,10 @@ public static class NetworkDescription
     /// <summary>Web portları. Bunların dışındaki her açık port "80/443 dışında" sayılır.</summary>
     private static readonly int[] WebPorts = [80, 443];
 
+    /// <param name="seedScope">Bootstrap tohumuna eklenen bölüm adı. Sinyal bölümünde boş (eski tohumlar aynen kalır);
+    /// "karardan sonra" bölümünde ayrı bir ad, böylece iki bölüm aynı rastgele diziyi paylaşmaz.</param>
     public static IReadOnlyList<NetworkGroupRow> Compute(
-        IReadOnlyList<Subject> subjects, Func<Subject, NetworkProfile> profileOf, EvaluationConfig config)
+        IReadOnlyList<Subject> subjects, Func<Subject, NetworkProfile> profileOf, EvaluationConfig config, string seedScope = "")
     {
         ArgumentNullException.ThrowIfNull(subjects);
         ArgumentNullException.ThrowIfNull(profileOf);
@@ -81,7 +83,7 @@ public static class NetworkDescription
         foreach (var g in groups)
         {
             var members = g.OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
-            rows.Add(Row(g.Key, members, members.ToDictionary(s => s.Id, profileOf, StringComparer.Ordinal), config));
+            rows.Add(Row(g.Key, members, members.ToDictionary(s => s.Id, profileOf, StringComparer.Ordinal), config, seedScope));
         }
 
         return rows;
@@ -130,8 +132,11 @@ public static class NetworkDescription
         return new Concentration(n, weights.Count, top / n, top, hhi);
     }
 
-    private static NetworkGroupRow Row(string label, List<Subject> members, Dictionary<string, NetworkProfile> profiles, EvaluationConfig config)
+    private static NetworkGroupRow Row(
+        string label, List<Subject> members, Dictionary<string, NetworkProfile> profiles, EvaluationConfig config, string seedScope)
     {
+        // Tohum anahtarı: bölüm adı + grup adı. Bölüm adı boşken anahtar eskisiyle birebir aynıdır.
+        var key = seedScope + label;
         var isPositive = members[0].IsPositive;
         NetworkProfile P(Subject s) => profiles[s.Id];
         static bool AsnKnown(IpView ip) => ip.CdnOrCloud is not null;
@@ -140,7 +145,7 @@ public static class NetworkDescription
 
         // Taban: DNS kaydı bilinen birimler. Bütün oranlar bu tabanda.
         var dnsKnown = members.Where(s => P(s).Dns is not null).ToList();
-        RateResult Rate(Func<Subject, bool> hit, string key) => RateOf(dnsKnown, hit, config, label + "|" + key);
+        RateResult Rate(Func<Subject, bool> hit, string rowKey) => RateOf(dnsKnown, hit, config, key + "|" + rowKey);
 
         // Önceden kayıtlı "yeterli örnek yok" kuralı (G2, DECISIONS 2026-11-24): Tek birim bile işaretliyse oran hesaplanmaz.
         var belowMinimum = members.Any(s => s.BuildBelowMinimum);
@@ -176,8 +181,8 @@ public static class NetworkDescription
             Concentrate([.. dnsKnown.Select(s => AsnKeys(P(s).Ips.Where(OutsideCdn)))]),
             [.. shared.OrderByDescending(x => x.Share.Hits).ThenBy(x => x.Asn)],
             portsAnswered.Count,
-            RateOf(portsAnswered, s => P(s).Ips.Any(ip => OutsideCdn(ip) && ip.PortsListed == true), config, label + "|ports-listed"),
-            RateOf(listed, s => P(s).Ips.Any(ip => OutsideCdn(ip) && BeyondWeb(ip)), config, label + "|ports-beyond-web"));
+            RateOf(portsAnswered, s => P(s).Ips.Any(ip => OutsideCdn(ip) && ip.PortsListed == true), config, key + "|ports-listed"),
+            RateOf(listed, s => P(s).Ips.Any(ip => OutsideCdn(ip) && BeyondWeb(ip)), config, key + "|ports-beyond-web"));
     }
 
     private static List<string> AsnKeys(IEnumerable<IpView> ips) =>
@@ -204,7 +209,9 @@ public static class NetworkDescription
     }
 
     /// <summary>Konsol metni. Her sayının yanında "sınır:" notu var (Kural 7).</summary>
-    public static string ToText(IReadOnlyList<NetworkGroupRow> rows, int minCountForRates)
+    /// <param name="dnsLimit">Grup satırının DNS sınır notu. Boşsa sinyal bölümünün notu (<see cref="Limits.Dns"/>);
+    /// "karardan sonra" bölümü kendi notunu verir, çünkü orada ölçüm günü kuralı farklıdır.</param>
+    public static string ToText(IReadOnlyList<NetworkGroupRow> rows, int minCountForRates, string? dnsLimit = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var sb = new StringBuilder();
@@ -213,7 +220,7 @@ public static class NetworkDescription
             // Birim ve taban kapsama sayılarıdır (ölçüm raporundaki "test birimi" gibi): yalnızca 5'ten küçükse gizlenir.
             sb.Append("Grup ").Append(r.Label).Append(": birim=").Append(EvaluationReport.Cell(r.Subjects))
                 .Append(", taban (DNS kaydı bilinen)=").Append(EvaluationReport.Cell(r.DnsKnown))
-                .Append(" | sınır: ").AppendLine(Limits.Dns);
+                .Append(" | sınır: ").AppendLine(dnsLimit ?? Limits.Dns);
             if (r.BelowMinimum)
             {
                 sb.AppendLine("  " + EvaluationReport.BelowMinimumText + " (kurulumda 100'den az üye): ağ oranları verilmez.");
@@ -297,6 +304,7 @@ public static class NetworkDescription
     public static class Limits
     {
         public const string Dns = "tek ölçüm konumu, yalnız DoH, referanstan önceki son ölçüm günü; DNS ölçümü 2026-11-13'te başladı";
+        public const string DnsAfter = "tek ölçüm konumu, yalnız DoH, referans gününden sonra ve ortak 7 günlük penceredeki son ölçüm günü; sinyal değil";
         public const string Outcome = "payda taban; o günkü çözücü cevabı, engel DNS cevabını değiştirebilir (DoH ile azaltıldı, kanıtlanmadı)";
         public const string Ns = "payda taban; sağlayıcı = NS sunucu adının kayıtlı alan adı, adı hiç yazılmaz";
         public const string Asn = "payda taban; RIPEstat yalnız sorgu günündeki ASN'i verir, ASN'si bilinmeyen IP sayılmaz";

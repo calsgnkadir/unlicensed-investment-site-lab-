@@ -532,16 +532,49 @@ public static class ControlCommands
 
     // ---- ortak ----
 
+    /// <summary>
+    /// Kurulum başlamadan iki denetim: (1) veritabanında bu grup ve hafta kurulmuş mu, (2) bu kurulumun dosyalarından biri
+    /// (liste, taahhüt açıklaması, açık taahhüt, manifest) zaten var mı. Her kurucu bunu İLK crt.sh, Radar ya da Wikidata
+    /// sorgusundan önce çağırır.
+    /// </summary>
+    /// <remarks>
+    /// Neden dosya denetimi de: Veritabanında kayıt yokken dosya kalmış olabilir (ör. yarıda kalan eski bir deneme ya da başka
+    /// bir makinede kurulan hafta). Önceden bu çakışma ancak <see cref="FinishAsync"/> içinde, yani yüzlerce crt.sh
+    /// sorgusundan sonra görülüyordu. Mesajda yalnızca taahhüt adı ve dosya türü yazar; alan adı yazmaz.
+    /// </remarks>
     internal static async Task<bool> RefuseIfBuiltAsync(ControlContext ctx, ControlGroup group, string weekKey, CancellationToken cancellationToken)
     {
-        if (!await new ControlStore(ctx.Db, ctx.Full).IsBuiltAsync(group, weekKey, cancellationToken).ConfigureAwait(false))
+        if (await new ControlStore(ctx.Db, ctx.Full).IsBuiltAsync(group, weekKey, cancellationToken).ConfigureAwait(false))
+        {
+            await ctx.Output.WriteLineAsync(group + " (" + weekKey + ") daha önce kuruldu; ikinci kez kurulmaz.").ConfigureAwait(false);
+            return true;
+        }
+
+        var name = CommitmentName(group, weekKey);
+        var existing = ArtifactPaths(ctx, name).Where(a => File.Exists(a.Path)).Select(a => a.Kind).ToList();
+        if (existing.Count == 0)
         {
             return false;
         }
 
-        await ctx.Output.WriteLineAsync(group + " (" + weekKey + ") daha önce kuruldu; ikinci kez kurulmaz.").ConfigureAwait(false);
+        await ctx.Output.WriteLineAsync("Taahhüt adı " + name + " için dosya zaten var (" + string.Join(", ", existing)
+            + "). Hiçbir sorgu yapılmadı, hiçbir şey yazılmadı. Dosyaları elle inceleyin; var olan taahhüdün üzerine yazılmaz.")
+            .ConfigureAwait(false);
         return true;
     }
+
+    /// <summary>Taahhüt, liste ve manifest dosyalarının ortak adı: <c>kontrol-g3-2026-w47</c>, tek seferlikte <c>kontrol-g1</c>.</summary>
+    internal static string CommitmentName(ControlGroup group, string weekKey) =>
+        "kontrol-" + group.ToString().ToLowerInvariant() + (weekKey == ControlBuild.OneShot ? string.Empty : "-" + weekKey.ToLowerInvariant());
+
+    /// <summary><see cref="FinishAsync"/>'in yazdığı dört dosya. Yollar <see cref="EvaluationCommands.CommitCreateAsync"/> ile aynı.</summary>
+    private static IEnumerable<(string Kind, string Path)> ArtifactPaths(ControlContext ctx, string name) =>
+    [
+        ("liste", Path.Combine(ctx.ControlDirectory, name + ".txt")),
+        ("taahhüt açıklaması", ctx.Repo.PrivatePath(EvaluationCommands.CommitmentsDirectory + "/" + name + ".opening.json")),
+        ("açık taahhüt", Path.Combine(ctx.Repo.Root, PublicCommitmentDirectory, name + ".json")),
+        ("manifest", Path.Combine(ctx.ControlDirectory, name + ".manifest.json")),
+    ];
 
     internal static async Task<ControlEligibility> EligibilityAsync(ControlContext ctx, CancellationToken cancellationToken)
     {
@@ -608,7 +641,7 @@ public static class ControlCommands
         ControlContext ctx, ControlGroup group, string weekKey, string seed, string? listId, List<SelectedMember> selected,
         IReadOnlyDictionary<string, int> counts, CancellationToken cancellationToken, IReadOnlyDictionary<string, string>? extra = null)
     {
-        var name = "kontrol-" + group.ToString().ToLowerInvariant() + (weekKey == ControlBuild.OneShot ? string.Empty : "-" + weekKey.ToLowerInvariant());
+        var name = CommitmentName(group, weekKey);
         string? commitmentId = null;
         if (selected.Count > 0)
         {
@@ -616,12 +649,26 @@ public static class ControlCommands
             await WriteNewAsync(records, Encoding.UTF8.GetBytes(string.Join('\n', selected.Select(s => s.RegistrableDomain)) + "\n"), cancellationToken)
                 .ConfigureAwait(false);
             var publicOut = Path.Combine(ctx.Repo.Root, PublicCommitmentDirectory, name + ".json");
-            var code = await EvaluationCommands.CommitCreateAsync(
-                EvaluationCommands.ParseArgs(["--records", records, "--name", name, "--public-out", publicOut]), ctx.Output, cancellationToken, ctx.Repo)
-                .ConfigureAwait(false);
+            int code;
+            try
+            {
+                code = await EvaluationCommands.CommitCreateAsync(
+                    EvaluationCommands.ParseArgs(["--records", records, "--name", name, "--public-out", publicOut]), ctx.Output, cancellationToken, ctx.Repo)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // Taahhüt yazılamadıysa liste dosyası da kalmaz: Taahhütsüz bir liste sonradan "taahhüt edilmiş" sanılabilirdi
+                // ve aynı adla yeniden kurmayı engellerdi.
+                File.Delete(records);
+                throw;
+            }
+
             if (code != 0)
             {
-                await ctx.Output.WriteLineAsync("Taahhüt oluşturulamadı; üyeler kaydedilmedi.").ConfigureAwait(false);
+                // Bu dosyayı az önce CreateNew ile biz yazdık; silmek başka bir kurulumun dosyasına dokunmaz.
+                File.Delete(records);
+                await ctx.Output.WriteLineAsync("Taahhüt oluşturulamadı; liste dosyası silindi, üyeler kaydedilmedi.").ConfigureAwait(false);
                 return 2;
             }
 

@@ -11,6 +11,8 @@
 #             3 = bir konteyner çalışmıyor veya sağlıksız
 #           Birden fazla sorun varsa öncelik 2 > 3 > 1 (uyarı hattı kör ise diğer sonuçlara güvenilmez); özet satırı
 #           hepsini yazar. Alan adı ve IP basmaz.
+#           Kontrol kurulumu çalışırken (tools servisinin "run" konteyneri açık) durdurulmuş network servisi beklenir
+#           (crt.sh kilidi, README "Kurma sırası"). Bu durum 3 sayılmaz; özet "bilgi:" diye yazar, kod değişmez.
 # Ayar: AVG_TILE_KB  İndirilen veri tahmini için ortalama veri tile'ı boyutu (KB).
 #                    Varsayılan 175: ölçülen ~7 GB / ~40 bin tile. Kendi ölçümünüzle değiştirin.
 
@@ -91,8 +93,19 @@ unhealthy_services() {
     done
 }
 
+# Bir kontrol kurulumu (tools servisinin "run --rm" konteyneri) şu an çalışıyor mu? Proje adı, bu projenin herhangi bir
+# konteynerinin etiketinden okunur; başka bir compose projesinin tools konteyneri sayılmaz. Anlaşılamazsa "hayır" (eski davranış).
+tools_running() {
+    local project
+    project="$({ compose ps -q --all 2>/dev/null || true; } | head -n 1 \
+        | xargs -r docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+    [ -n "$project" ] || return 1
+    [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=tools" --filter "status=running" 2>/dev/null || true)" ]
+}
+
 run_check() {
-    local code=0 rank=0 parts=() alerts others published unhealthy
+    local code=0 rank=0 parts=() alerts others published unhealthy info=""
     # Öncelik sırası: 2 (kör) > 3 (konteyner) > 1 (uyarı).
     raise() {
         local new="$1" new_rank
@@ -127,13 +140,27 @@ run_check() {
     fi
 
     unhealthy="$(unhealthy_services | paste -sd ',' - || true)"
+    # Kontrol kurulumu sırasında network bilerek durdurulur. Yalnızca "durmuş" hâli (exited/created) beklenir; sağlıksız ya da
+    # hiç olmayan network yine konteyner sorunudur.
+    case ",$unhealthy," in
+        *,network:exited,* | *,network:created,*)
+            if tools_running; then
+                unhealthy="$(printf '%s\n' "$unhealthy" | tr ',' '\n' | { grep -vxE 'network:(exited|created)' || true; } | paste -sd ',' -)"
+                info="bilgi: kontrol kurulumu çalışıyor (tools), network durduruldu (beklenen)"
+            fi
+            ;;
+    esac
     if [ -n "$unhealthy" ]; then
         raise 3
         parts+=("konteyner: ${unhealthy//,/, }")
     fi
 
+    if [ -n "$info" ]; then
+        parts+=("$info")
+    fi
+
     if [ "$code" -eq 0 ]; then
-        echo "fraud-lab: temiz"
+        if [ -n "$info" ]; then echo "fraud-lab: temiz; $info"; else echo "fraud-lab: temiz"; fi
     else
         local joined
         joined="$(printf '%s; ' "${parts[@]}")"

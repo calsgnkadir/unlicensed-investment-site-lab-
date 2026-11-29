@@ -404,6 +404,93 @@ public sealed class ControlBuildTests(PostgresFixture postgres) : IDisposable
         using var again = new StringWriter();
         Assert.Equal(2, await G3aTrial.RunAsync(Context(db, again), Fetch, ct));
         Assert.Equal(3, asked.Count);
+
+        // 2026-11-29: Kayıtta her cevabın toplam sertifika satırı var; hata satırı "bilinmiyor" (null), 0 değil.
+        var record = System.Text.Json.JsonSerializer.Deserialize<G3aTrialResult>(
+            await File.ReadAllTextAsync(Path.Combine(_root.FullName, "data", "private", "control", "g3a-deneme.json"), ct))!;
+        Assert.Equal([60, null, 60], record.ResponseRows);
+        Assert.Contains("cevaptaki sertifika satırı=60", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void G3a_row_count_tells_an_empty_answer_from_an_error()
+    {
+        // Boş cevap: 0 satır (kaynak "yok" dedi). Hata: null (satır sayısı bilinmiyor). İkisi de TooFew/hata sınıfını değiştirmez.
+        Assert.Equal(0, G3aTrial.ResponseRowCount(new(System.Text.Encoding.UTF8.GetBytes("[]"), 200, 1, CollectionErrorKind.None)));
+        Assert.Null(G3aTrial.ResponseRowCount(new(null, 503, 1, CollectionErrorKind.ServerError)));
+        Assert.Null(G3aTrial.ResponseRowCount(new(System.Text.Encoding.UTF8.GetBytes("{bozuk"), 200, 1, CollectionErrorKind.None)));
+    }
+
+    /// <summary>Haftalık kurulum için küçük bir Çerçeve N havuzu (5 ad, hafta içinde).</summary>
+    private static async Task SeedNeutralWeekAsync(FraudDbContext db, DateTimeOffset inWeek, CancellationToken ct)
+    {
+        foreach (var i in Enumerable.Range(0, 5))
+        {
+            db.CtNeutralSamples.Add(new CtNeutralSample(N("hafta", i), "log1", i, inWeek, inWeek, inWeek));
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    [Theory]
+    [InlineData("data/private/commitments/kontrol-g4b-2026-w47.opening.json")]
+    [InlineData("docs/evaluation/commitments/kontrol-g4b-2026-w47.json")]
+    [InlineData("data/private/control/kontrol-g4b-2026-w47.txt")]
+    [InlineData("data/private/control/kontrol-g4b-2026-w47.manifest.json")]
+    public async Task Weekly_build_refuses_an_existing_commitment_file_before_any_crtsh_query(string existing)
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedNeutralWeekAsync(db, new DateTimeOffset(2026, 11, 18, 10, 0, 0, TimeSpan.Zero), ct);
+        var path = Path.Combine(_root.FullName, existing);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "onceki", ct);
+        var lookups = 0;
+        Task<FirstCertificateLookup> Lookup(string name, CancellationToken token)
+        {
+            lookups++;
+            return Task.FromResult(new FirstCertificateLookup(new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), false));
+        }
+
+        using var output = new StringWriter();
+        Assert.Equal(2, await ControlCommands.BuildWeeklyAsync(Context(db, output, firstCertificate: Lookup), ControlGroup.G4b, "2026-W47", 600, ct));
+
+        Assert.Equal(0, lookups);
+        Assert.Equal(0, await db.ControlMembers.CountAsync(ct));
+        Assert.Equal("onceki", await File.ReadAllTextAsync(path, ct));
+        Assert.Contains("kontrol-g4b-2026-w47", output.ToString(), StringComparison.Ordinal);
+        AssertNoNames(output.ToString(), "hafta-");
+        // Var olan dosyadan başka hiçbir kurulum dosyası yazılmadı.
+        Assert.Single(Directory.EnumerateFiles(_root.FullName, "kontrol-g4b-2026-w47*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Failed_commitment_leaves_no_list_file_behind()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedNeutralWeekAsync(db, new DateTimeOffset(2026, 11, 18, 10, 0, 0, TimeSpan.Zero), ct);
+        // Çakışma, ön denetimden SONRA oluşur (ör. aynı anda çalışan ikinci bir süreç): İlk sorguda açıklama dosyası belirir.
+        var opening = Path.Combine(_root.FullName, "data", "private", "commitments", "kontrol-g4b-2026-w47.opening.json");
+        Task<FirstCertificateLookup> Lookup(string name, CancellationToken token)
+        {
+            if (!File.Exists(opening))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(opening)!);
+                File.WriteAllText(opening, "baska-surec");
+            }
+
+            return Task.FromResult(new FirstCertificateLookup(new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), false));
+        }
+
+        using var output = new StringWriter();
+        Assert.Equal(2, await ControlCommands.BuildWeeklyAsync(Context(db, output, firstCertificate: Lookup), ControlGroup.G4b, "2026-W47", 600, ct));
+
+        Assert.False(File.Exists(Path.Combine(_root.FullName, "data", "private", "control", "kontrol-g4b-2026-w47.txt")));
+        Assert.Equal("baska-surec", await File.ReadAllTextAsync(opening, ct));
+        Assert.Equal(0, await db.ControlMembers.CountAsync(ct));
+        Assert.Contains("liste dosyası silindi", output.ToString(), StringComparison.Ordinal);
+        AssertNoNames(output.ToString(), "hafta-");
     }
 
     [Fact]
