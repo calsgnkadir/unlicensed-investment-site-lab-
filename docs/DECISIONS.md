@@ -236,3 +236,10 @@ Bu değişiklikler 2026-11-24 ve 2026-11-25 kararlarını koda geçirir. Hiçbir
 3. **Kontrol kurulumu çakışmayı baştan görür.** Kurulum artık ilk crt.sh sorgusundan önce dört dosyaya bakar: liste, taahhüt açıklaması, açık taahhüt ve manifest. Biri varsa hiçbir sorgu yapılmadan durur. Mesajda yalnızca taahhüt adı yazar, alan adı yazmaz. Önceden bu çakışma yaklaşık 600 sorgudan sonra görülüyordu. Taahhüt adımı yine de başarısız olursa yeni yazılan liste dosyası silinir. Taahhütsüz bir liste geride kalmaz.
 4. **`status.sh --check` kontrol kurulumunu tanır.** Kurulum sırasında `network` servisi bilerek durdurulur (crt.sh kilidi). `tools` konteyneri çalışırken durmuş `network` artık konteyner sorunu (kod 3) sayılmaz. Özet satırı "bilgi:" diye yazar, çıkış kodu değişmez. Sağlıksız ya da hiç olmayan `network` yine sorundur. Windows bildirim betiği değişmedi.
 5. **G3a deneme kaydı cevaptaki toplam sertifika satırını da yazar.** Böylece ileride bir denemede "boş cevap" ile "cevap dolu ama hedef ayda sertifika yok" ayrılabilir. Hata cevabında sayı "bilinmiyor" (boş) yazılır, 0 yazılmaz. Mevcut deneme kaydı değişmedi ve deneme yeniden çalıştırılmadı. Bir kez kuralı aynen geçerlidir.
+
+## 2026-11-30: Sızıntı ölçütü ve karardan sonraki pencere onaylandı
+
+Kadircan, hiçbir test ya da ağ sonucu görmeden şu iki kararı onayladı:
+
+1. **Grup sızıntısı ölçütü:** Kilitli testteki duyarlılık satırında iki recall değeri yan yana basılır: bütün test kümesi ve ayar kümesiyle aynı kümeye düşen test pozitifleri çıkarılmış küme. İki değerin %95 bootstrap güven aralıkları örtüşmüyorsa raporda "grup sızıntısı var" yazılır. Örtüşüyorsa "grup sızıntısı bu ölçütle görülmedi" yazılır. Sabit bir yüzde puanı sınırı kullanılmaz, çünkü pozitif sayısı az olduğunda sabit bir sınır rastlantıyla aşılabilir. Ölçüt kilitli testten önce koda bağlanır ve sonuca göre değiştirilmez.
+2. **Karardan sonraki ağ durumu penceresi:** 7 günlük ortak pencere onaylandı. Pencere verideki son DoH ölçüm gününde biter ve bütün gruplar için aynıdır.
