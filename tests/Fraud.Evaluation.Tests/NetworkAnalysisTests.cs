@@ -146,7 +146,7 @@ public sealed class NetworkAnalysisTests
     [Fact]
     public void Largest_known_name_count_of_a_certificate_wins_regardless_of_order()
     {
-        // Her sayı alt sınırdır: bir gözlem 11 diyorsa sertifika en az 11 adlıdır.
+        // Farklı sayı gelirse tutucu taraf: büyüğü geçerli, kenar kurulmaz.
         var known = Decision.AddDays(-10);
         int?[][] orders = [[11, 2, null], [null, 2, 11], [2, 11, null]];
         foreach (var counts in orders)
@@ -171,7 +171,7 @@ public sealed class NetworkAnalysisTests
             PositiveClusters.Analyze([Positive("p1"), Positive("p2")], observations, Index([]).ProfileOf, new EvaluationConfig()), 10);
 
         Assert.Contains("10'dan fazla ad=6, ad sayısı bilinmiyor=<5", text, StringComparison.Ordinal);
-        Assert.Contains("ad sayısı alt sınırdır", text, StringComparison.Ordinal);
+        Assert.Contains("ad sayısı sertifikanın kendisinden okunur", text, StringComparison.Ordinal);
     }
 
     [Fact]

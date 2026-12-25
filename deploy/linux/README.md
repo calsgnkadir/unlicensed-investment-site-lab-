@@ -155,6 +155,16 @@ docker compose --profile tools run --rm tools control-build-g4b --week 2026-W47
 docker compose --profile tools run --rm tools control-g3a-trial
 ```
 
+**Ortak sertifikaların tam ad sayısı** (`net-describe` ve `eval-run`'dan önce, bir kez). En az iki pozitifte ortak olan
+sertifikaları crt.sh'ten kimlik numarasıyla indirir ve yalnızca iki **sayı** yazar (DNS adı ve kayıtlı alan adı; küme kuralı ilkini kullanır); adlar saklanmaz. Yeni sütunlar için
+önce `./install.sh` (yeni imaj ve `migrate`) çalışmış olmalı. crt.sh kilidini öteki komutlar gibi bekler (`--lock-wait-minutes`), sertifika başına en az
+15 saniye sürer. Çıkış kodu 2 ise bazı sayılar alınamamıştır: yeniden çalıştırın, yalnızca eksikler denenir. Sayısı
+alınamayan sertifika "bilinmiyor" sayılır ve küme kenarı kurmaz.
+
+```bash
+docker compose --profile tools run --rm tools collect-shared-san
+```
+
 **Hafta 8 ağ betimlemesi ve küme analizi** (ağa istek atmaz, yalnızca veritabanını okur; `network` servisini durdurmak
 gerekmez). Yapılandırma, `eval-run` ile aynı dosyadır. Çıktıda yalnızca toplu sayılar var:
 

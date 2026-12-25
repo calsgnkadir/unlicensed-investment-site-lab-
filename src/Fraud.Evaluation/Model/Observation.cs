@@ -26,9 +26,9 @@ public static class ObservationKinds
 /// ileriye dönük testte arşiv için <c>KnownAt = ObservedAt</c>).</param>
 /// <param name="Value">Kısa değer: sertifikada sertifika kimliği, <see cref="ObservationKinds.Name"/> gözleminde kayıtlı alan adı.
 /// Kişi verisi taşımaz. Ad yalnızca bellekte durur; rapor ve metin çıktıları <c>Value</c>'yu hiç basmaz (Kural 4).</param>
-/// <param name="NameCount">Yalnızca sertifikada: bu veriliş için bildiğimiz farklı DNS adı sayısı. Bilinmiyorsa <c>null</c>.
-/// ALT SINIRDIR: crt.sh yalnızca sorgulanan alan adına uyan adları döner, sertifikanın bütün ad listesini değil. Gerçek sayı
-/// bundan büyük olabilir, küçük olamaz.</param>
+/// <param name="NameCount">Yalnızca sertifikada: bu verilişin farklı DNS adı sayısı. Ya sertifikanın kendisinden okunan
+/// TAM sayıdır ya da tam sayı yoksa 10'u aşan bir alt sınırdır (gerçek sayı daha büyük olabilir, "çok adlı" kesindir).
+/// İkisi de yoksa <c>null</c>: bilinmiyor.</param>
 public sealed record Observation(
     string SubjectId, string Kind, DateTimeOffset KnownAt, DateTimeOffset ObservedAt, string? Value = null, int? NameCount = null);
 

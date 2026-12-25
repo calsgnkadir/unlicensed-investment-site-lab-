@@ -371,6 +371,23 @@ namespace Fraud.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("observed_at");
 
+                    b.Property<DateTimeOffset?>("SanCheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("san_checked_at");
+
+                    b.Property<int?>("SanNameCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("san_name_count");
+
+                    b.Property<int?>("SanRegistrableDomainCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("san_registrable_domain_count");
+
+                    b.Property<string>("SanStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("san_status");
+
                     b.Property<string>("SerialNumber")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -389,6 +406,12 @@ namespace Fraud.Infrastructure.Persistence.Migrations
                     b.ToTable("certificates", null, t =>
                         {
                             t.HasCheckConstraint("ck_certificates_issuer_no_email", "position('@' in issuer_name) = 0");
+
+                            t.HasCheckConstraint("ck_certificates_san_checked", "(san_status IS NULL) = (san_checked_at IS NULL)");
+
+                            t.HasCheckConstraint("ck_certificates_san_count", "COALESCE(san_status = 'Known', FALSE) = (san_name_count IS NOT NULL) AND (san_name_count IS NULL OR san_name_count > 0)");
+
+                            t.HasCheckConstraint("ck_certificates_san_registrable", "san_registrable_domain_count IS NULL OR (san_name_count IS NOT NULL AND san_registrable_domain_count BETWEEN 1 AND san_name_count)");
 
                             t.HasCheckConstraint("ck_certificates_validity", "not_after >= not_before");
                         });

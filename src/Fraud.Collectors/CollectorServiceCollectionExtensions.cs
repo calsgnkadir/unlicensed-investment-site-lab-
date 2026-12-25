@@ -57,6 +57,18 @@ public static class CollectorServiceCollectionExtensions
             .ConfigureHttpClient(c => ConfigureClient(c, collection.UserAgent))
             .ConfigurePrimaryHttpMessageHandler(CreatePrimaryHandler);
 
+        // Tek sertifika indirme (collect-shared-san): aynı hız sınırlayıcı, daha küçük boyut sınırı.
+        services.AddHttpClient<ICrtShCertificateClient, CrtShCertificateClient>((http, sp) => new CrtShCertificateClient(
+                new PoliteHttpClient(http, sp.GetRequiredKeyedService<RequestPacer>(CollectionSource.CrtSh), crtSh.ForCertificateDownload(),
+                    sp.GetRequiredService<TimeProvider>(), Observer(sp, CollectionSource.CrtSh))))
+            .ConfigureHttpClient(c =>
+            {
+                ConfigureClient(c, collection.UserAgent);
+                c.DefaultRequestHeaders.Accept.Clear(); // JSON değil, PEM ya da DER bekleniyor
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreatePrimaryHandler);
+        services.AddScoped<SharedSanCollector>();
+
         services.AddHttpClient<IWaybackCdxClient, WaybackCdxClient>((http, sp) => new WaybackCdxClient(
                 new PoliteHttpClient(http, sp.GetRequiredKeyedService<RequestPacer>(CollectionSource.WaybackCdx), wayback,
                     sp.GetRequiredService<TimeProvider>(), Observer(sp, CollectionSource.WaybackCdx)),

@@ -206,7 +206,7 @@ public sealed class AfterAndSensitivityTests
     /// </summary>
     [Theory]
     [InlineData(12, 100, 20, 3)]  // kalan 3/80 gizli; çıkarılanlar 9/20 küçük değil
-    [InlineData(97, 100, 20, 85)] // bütün 97/100: tümleyeni 3, gizli; çıkarılanlar 12/20
+    [InlineData(88, 100, 20, 77)] // kalan 77/80: tümleyeni 3, gizli; bütün 88/100 ve çıkarılanlar 11/20 küçük değil
     public void A_small_recall_cell_also_hides_the_difference(int hits, int total, int excluded, int hitsWithout)
     {
         static Metrics.RateResult Rate(int h, int t) => new(h, t, (double)h / t, new Metrics.Interval(0, 0.1), new Metrics.Interval(0, 0.1));
@@ -214,6 +214,7 @@ public sealed class AfterAndSensitivityTests
             new ClusterSensitivity(excluded, Rate(hitsWithout, total - excluded), false, new SkippedCertificates(0, 0)));
 
         Assert.DoesNotContain("yüzde puanı", text, StringComparison.Ordinal);
+        Assert.Contains("isabet hücrelerinden biri küçük", text, StringComparison.Ordinal);
         Assert.Contains("aralığı): " + EvaluationReport.NotApplied, text, StringComparison.Ordinal);
     }
 

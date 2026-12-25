@@ -25,6 +25,7 @@ using Microsoft.Extensions.Logging;
 // Kullanım:
 //   dotnet run --project src/Fraud.Collectors -- import-official-actions [--file <yol>]
 //   dotnet run --project src/Fraud.Collectors -- collect-crtsh [--force true]
+//   dotnet run --project src/Fraud.Collectors -- collect-shared-san [--lock-wait-minutes 360]   (ortak sertifikaların tam ad sayısı; yalnızca sayı)
 //   dotnet run --project src/Fraud.Collectors -- collect-wayback [--force true]
 //   dotnet run --project src/Fraud.Collectors -- collect-dns [--force true]          (Dns:Location zorunlu)
 //   dotnet run --project src/Fraud.Collectors -- collect-ripestat [--force true]
@@ -66,7 +67,7 @@ using Microsoft.Extensions.Logging;
 
 const string Usage =
     "Kullanım: Fraud.Collectors <import-official-actions [--file <yol>] | collect-crtsh [--force true] | " +
-    "collect-wayback [--force true] | collect-dns [--force true] | collect-ripestat [--force true] | " +
+    "collect-shared-san [--lock-wait-minutes N] | collect-wayback [--force true] | collect-dns [--force true] | collect-ripestat [--force true] | " +
     "collect-internetdb [--force true] | dns-compare [--day YYYY-AA-GG] | worker | quality-report | ct-follow | migrate | " +
     "ct-sample --tiles N [--log <ad>] [--max-requests M] [--verify-root true] | " +
     "archive-sample [--count N] [--seed <metin>] [--out <klasör>] | port-audit [--once true] | port-audit-exporter | " +
@@ -75,7 +76,7 @@ const string Usage =
     "spk-bulletins-fetch [--year YYYY] [--all-pages true] | spk-bulletins-extract>";
 
 var command = args.Length > 0 ? args[0] : string.Empty;
-if (command is not ("import-official-actions" or "collect-crtsh" or "collect-wayback" or "worker" or "quality-report"
+if (command is not ("import-official-actions" or "collect-crtsh" or "collect-shared-san" or "collect-wayback" or "worker" or "quality-report"
     or "ct-follow" or "ct-sample" or "migrate" or "archive-sample"
     or "collect-dns" or "collect-ripestat" or "collect-internetdb" or "dns-compare" or "port-audit" or "port-audit-exporter"
     or "eval-run" or "net-describe" or "signals-brands" or "commit-create" or "commit-prove" or "commit-verify"
@@ -252,6 +253,13 @@ switch (command)
         }
 
         return summary.Failed == 0 && !summary.Cancelled ? 0 : 2;
+    }
+
+    case "collect-shared-san":
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<Fraud.Collectors.CrtSh.SharedSanCollector>()
+            .RunCommandAsync(builder.Configuration["lock-wait-minutes"], Console.Out, stop.Token).ConfigureAwait(false);
     }
 
     case "dns-compare":

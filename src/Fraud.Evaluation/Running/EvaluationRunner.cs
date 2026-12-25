@@ -170,7 +170,7 @@ public sealed record EvaluationReport(
     public const string BelowMinimumText = "yeterli örnek yok";
 
     /// <summary>G3 satırında oranın yerine yazılan metin.</summary>
-    public const string DescriptiveOnlyText = "oran hesaplanmaz, çünkü grup küçük kaldı (karar 2026-12-25)";
+    public const string DescriptiveOnlyText = "oran hesaplanmaz, çünkü grup küçük kaldı: haftalık seçimde finans kelimeli yeni ad az bulunuyor ve crt.sh sorgularının bir bölümü hata veriyor (karar 2026-12-25)";
 
     /// <summary>Tabaka adı: grup / alt grup [/ pozitife bağlı] [/ Türkiye bağlantılı alt küme].</summary>
     public static string StratumLabel(StratumResult s, string linkedText)
@@ -259,7 +259,7 @@ public sealed record EvaluationReport(
         sb.AppendLine(Line("  Recall, bütün test pozitifleri", Format(recall)));
         sb.AppendLine(Line("  Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış", showSecond
             ? Format(s.RecallWithout)
-            : "- (küçük hücre: çıkarılan ya da kalan grup küçük; iki satırın farkından gizli sayı bulunurdu)"));
+            : "- (küçük hücre: çıkarılan grup, kalan grup ya da isabet hücrelerinden biri küçük; iki satırın farkından gizli sayı bulunurdu)"));
         sb.AppendLine(Line("  Çıkarılan test pozitifi", remaining < SmallCellLimit ? "-" : Cell(s.Excluded)));
         if (showSecond && recall.Rate is { } a && s.RecallWithout.Rate is { } b)
         {

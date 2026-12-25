@@ -115,7 +115,7 @@ public sealed class MetricsTests
     {
         var g3 = new StratumResult(SubjectGroup.ControlHardNegative, Subgroup.FrameNeutral, false, new RateResult(hits, total, null, null, null), null, null, null);
 
-        Assert.Equal(expected + "oran hesaplanmaz, çünkü grup küçük kaldı (karar 2026-12-25)", EvaluationReport.FormatStratum(g3, [g3]));
+        Assert.Equal(expected + "oran hesaplanmaz, çünkü grup küçük kaldı: haftalık seçimde finans kelimeli yeni ad az bulunuyor ve crt.sh sorgularının bir bölümü hata veriyor (karar 2026-12-25)", EvaluationReport.FormatStratum(g3, [g3]));
     }
 
     /// <summary>Uçtan uca: ana raporun ve ablasyonun G3 satırlarında yüzde, aralık ya da precision yok; G4'te var.</summary>

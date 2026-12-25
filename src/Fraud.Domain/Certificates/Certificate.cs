@@ -57,4 +57,55 @@ public sealed class Certificate
 
     /// <summary>Bu sistemin sertifikayı ilk gördüğü an.</summary>
     public DateTimeOffset ObservedAt { get; private set; }
+
+    /// <summary>
+    /// Sertifikanın kendisinden okunan farklı DNS adı sayısı (tam sayı). Yalnızca <see cref="CertificateSanStatus.Known"/>
+    /// durumunda dolu. Adların kendisi saklanmaz: Listede SPK kararı olmayan siteler olabilir (Kural 4).
+    /// </summary>
+    public int? SanNameCount { get; private set; }
+
+    /// <summary>
+    /// Aynı adların farklı kayıtlı alan adı sayısı ("*.ornek.example" ile "ornek.example" iki DNS adı, tek kayıtlı alan adıdır).
+    /// Bir ad bile normalleştirilemediyse <c>null</c>. Yalnızca saklanır; küme kuralı bunu KULLANMAZ (karar bekliyor).
+    /// </summary>
+    public int? SanRegistrableDomainCount { get; private set; }
+
+    /// <summary>Son denemenin sonucu. <c>null</c>: bu satır için hiç denenmedi.</summary>
+    public CertificateSanStatus? SanStatus { get; private set; }
+
+    /// <summary>Son denemenin zamanı. Sayının "ne zaman bilindiği" değildir; o soru <see cref="NotBefore"/> ile cevaplanır.</summary>
+    public DateTimeOffset? SanCheckedAt { get; private set; }
+
+    /// <summary>Tam ad sayısı okundu.</summary>
+    public void RecordSanCount(int names, int? registrableDomains, DateTimeOffset checkedAt)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(names, 1);
+        (SanNameCount, SanRegistrableDomainCount, SanStatus, SanCheckedAt) = (names, registrableDomains, CertificateSanStatus.Known, checkedAt);
+    }
+
+    /// <summary>Sayı alınamadı: bilinmiyor. "Ad yok" anlamına gelmez, bu yüzden sayı 0 değil boştur.</summary>
+    public void RecordSanFailure(CertificateSanStatus status, DateTimeOffset checkedAt)
+    {
+        if (status == CertificateSanStatus.Known)
+        {
+            throw new ArgumentException("Başarılı sonuç RecordSanCount ile yazılır.", nameof(status));
+        }
+
+        (SanNameCount, SanRegistrableDomainCount, SanStatus, SanCheckedAt) = (null, null, status, checkedAt);
+    }
+}
+
+/// <summary>Sertifikanın tam ad (SAN) sayısını okuma denemesinin sonucu.</summary>
+public enum CertificateSanStatus
+{
+    Known = 1,
+
+    /// <summary>İstek başarısız (429, 5xx, zaman aşımı, boyut sınırı ...). Ayrıntı collection_log'dadır.</summary>
+    FetchFailed = 2,
+
+    /// <summary>Cevap geldi ama okunabilir bir sertifika değil ya da içinde DNS adı yok.</summary>
+    Unreadable = 3,
+
+    /// <summary>Gelen sertifikanın seri numarası istediğimizinki değil.</summary>
+    SerialMismatch = 4,
 }

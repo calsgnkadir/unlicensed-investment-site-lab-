@@ -427,11 +427,12 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
     }
 
     /// <summary>
-    /// DECISIONS 2026-12-25, karar 2: Ad sayısı aynı verilişin bütün satırlarındaki farklı adların birleşimidir (ön 6 ad + son 6 ad,
-    /// biri ortak = 11). Adı hiç olmayan sertifikada sayı 0 değil null'dır: bilinmiyor.
+    /// DECISIONS 2026-12-26, üç durum: (1) tam sayı varsa o kullanılır, ön ya da son sertifikadan birinde olması yeter; (2) yoksa
+    /// 10'u aşan alt sınır verilir (ön 6 ad + son 6 ad, biri ortak = 11); (3) alt sınır 10 ya da altıysa null: bilinmiyor.
+    /// Sayının okunduğu an (karardan sonra) KnownAt'ı değiştirmez.
     /// </summary>
     [Fact]
-    public async Task Certificate_name_count_is_the_union_over_rows_and_null_when_unknown()
+    public async Task Certificate_name_count_is_exact_or_a_bound_over_ten_or_unknown()
     {
         await using var db = await postgres.CreateMigratedContextAsync();
         var ct = TestContext.Current.CancellationToken;
@@ -450,6 +451,13 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
                    (22, 'aa', 7, 'C=US, O=Test CA', NULL, {final}, {notBefore}, {notAfter}, NULL, FALSE, {Now}),
                    (23, 'bb', 7, 'C=US, O=Test CA', NULL, {Array.Empty<string>()}, {notBefore}, {notAfter}, NULL, FALSE, {Now})
             """, ct);
+        var ten = pre.Concat(final).Distinct().Take(10).ToArray(); // tam 10 farklı ad: alt sınır 10'u aşmıyor
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO certificates (crtsh_id, serial_number, issuer_name, names, not_before, not_after, observed_at, san_name_count, san_status, san_checked_at)
+            VALUES (24, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, 10, 'Known', {Now}),
+                   (25, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, 'FetchFailed', {Now}),
+                   (26, 'dd', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, 'Unreadable', {Now})
+            """, ct);
         foreach (var id in await db.Certificates.Select(x => x.Id).ToListAsync(ct))
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO certificate_domains (certificate_id, domain_id, observed_at) VALUES ({id}, {d.Id}, {Now})", ct);
@@ -461,7 +469,19 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         var counts = data.Observations.Where(o => o.Kind == ObservationKinds.Certificate).ToLookup(o => o.Value, o => o.NameCount);
         Assert.Equal([11, 11], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "aa")]);
         Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "bb")]);
+        Assert.Equal([10, 10], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "cc")]);
+        Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "dd")]);
+        Assert.All(data.Observations.Where(o => o.Kind == ObservationKinds.Certificate), o => Assert.Equal(notBefore, o.KnownAt));
     }
+
+    [Theory]
+    [InlineData(3, 11, 3)]      // tam sayı her zaman önce gelir
+    [InlineData(500, 2, 500)]   // alt sınır 2 iken gerçek 500: eski kuralın kaçırdığı durum
+    [InlineData(null, 11, 11)]
+    [InlineData(null, 10, null)]
+    [InlineData(null, 0, null)]
+    public void Known_name_count_prefers_exact_and_never_guesses(int? exact, int lowerBound, int? expected) =>
+        Assert.Equal(expected, EvaluationDataLoader.KnownNameCount(exact, lowerBound));
 
     [Theory]
     [InlineData("00:AB:12", "ab12")]

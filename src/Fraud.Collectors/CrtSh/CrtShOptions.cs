@@ -24,6 +24,20 @@ public sealed class CrtShOptions : SourceHttpOptions
     /// <summary>İşletmecinin sınırı: dakikada 5 istek.</summary>
     public static readonly TimeSpan MinimumInterval = TimeSpan.FromSeconds(12);
 
+    /// <summary>
+    /// Tek bir sertifika cevabının (<c>?d=</c>) en büyük boyutu. Birkaç yüz adlı bir sertifika PEM olarak yüz KB'ı geçmez;
+    /// 1 MB bol pay bırakır. Arama cevabının 32 MB sınırı burada gereksiz büyüktür.
+    /// </summary>
+    public const long MaxCertificateBytes = 1024 * 1024;
+
+    /// <summary>Aynı hız ve tekrar deneme ayarları, yalnızca boyut sınırı küçük.</summary>
+    public CrtShOptions ForCertificateDownload()
+    {
+        var copy = (CrtShOptions)MemberwiseClone();
+        copy.MaxResponseBytes = Math.Min(MaxResponseBytes, MaxCertificateBytes);
+        return copy;
+    }
+
     /// <summary>Aralık 12 sn'den kısaysa başlatmaz.</summary>
     public void Validate()
     {

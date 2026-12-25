@@ -87,7 +87,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
 
         var certificates = await db.CertificateDomains
             .Where(cd => domainIds.Contains(cd.DomainId))
-            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names })
+            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names, cd.Certificate.SanNameCount })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var archives = await db.ArchiveSnapshots
             .Where(a => domainIds.Contains(a.DomainId))
@@ -102,18 +102,20 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         // Value = verilişin kimliği (DECISIONS 2026-11-21): (yayıncı, seri numarası) çifti. Ön sertifika ile son sertifika crt.sh'te
         // iki ayrı kayıttır ama aynı verilişi anlatır; aynı seri ve yayıncıyı taşırlar, patlama sinyali onları bir kez sayar. Aynı
         // sertifika birden çok domains satırına bağlıysa da tek sayılır. Değer özettir: yayıncı metni gözleme girmez.
-        // Ad sayısı (DECISIONS 2026-12-25, karar 2): aynı verilişin bütün satırlarındaki adların birleşimi. Birleşim gerekli, çünkü ön
-        // ve son sertifika ayrı satırdır ve her satır yalnızca sorguladığımız alan adlarına uyan adları taşır. Bu yüzden sayı ALT
-        // SINIRDIR (Observation.NameCount). Hiç ad yoksa 0 değil null: "bilinmiyor". Adların kendisi gözleme girmez.
+        // Ad sayısı (DECISIONS 2026-12-25 karar 2 ve 2026-12-26): KnownNameCount'a bakın. Adların kendisi gözleme girmez.
+        // Gelecek sızıntısı yok: Tam sayıyı bugün okuyoruz ama SAN listesi imzalı sertifikanın değişmez parçasıdır; sertifika
+        // verildiği gün de aynıydı. Bu yüzden KnownAt sertifikanınki olarak kalır, san_checked_at burada kullanılmaz.
         var nameCountOf = certificates
             .GroupBy(c => IssuanceId(c.IssuerName, c.SerialNumber), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.SelectMany(c => c.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count(), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => KnownNameCount(
+                g.Max(c => c.SanNameCount),
+                g.SelectMany(c => c.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count()), StringComparer.Ordinal);
         observations.AddRange(certificates.Select(c =>
         {
             var issuance = IssuanceId(c.IssuerName, c.SerialNumber);
             return new Observation(
                 IdOf(nameOfDomainId[c.DomainId]), ObservationKinds.Certificate, KnownAtPolicy.Certificate(c.NotBefore, c.ObservedAt, prospective),
-                c.ObservedAt, issuance, nameCountOf[issuance] is > 0 and var count ? count : null);
+                c.ObservedAt, issuance, nameCountOf[issuance]);
         }));
         observations.AddRange(archives.Select(a => new Observation(
             IdOf(nameOfDomainId[a.DomainId]), ObservationKinds.Archive,
@@ -169,9 +171,29 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
     {
         ArgumentNullException.ThrowIfNull(issuerName);
         ArgumentNullException.ThrowIfNull(serialNumber);
-        var serial = serialNumber.Replace(":", string.Empty, StringComparison.Ordinal).Trim().ToLowerInvariant().TrimStart('0');
-        return "c-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(issuerName.Trim() + "|" + serial)))[..16];
+        return "c-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(issuerName.Trim() + "|" + NormalizeSerial(serialNumber))))[..16];
     }
+
+    /// <summary>Serinin karşılaştırma biçimi: iki noktasız, küçük harf, baştaki sıfırlar atılmış.</summary>
+    public static string NormalizeSerial(string serialNumber)
+    {
+        ArgumentNullException.ThrowIfNull(serialNumber);
+        return serialNumber.Replace(":", string.Empty, StringComparison.Ordinal).Trim().ToLowerInvariant().TrimStart('0');
+    }
+
+    /// <summary>
+    /// Küme kuralına verilecek ad sayısı. Üç durum:
+    /// <list type="number">
+    /// <item>Tam sayı var (collect-shared-san): o kullanılır.</item>
+    /// <item>Yok ama alt sınır 10'u aşıyor: alt sınır verilir. Gerçek sayı daha da büyüktür, yani "çok adlı" kesindir.</item>
+    /// <item>Yok ve alt sınır 10 ya da altı: <c>null</c>, bilinmiyor. "Az adlı" diye varsaymayız.</item>
+    /// </list>
+    /// </summary>
+    /// <param name="exact">Sertifikanın kendisinden okunan sayı.</param>
+    /// <param name="lowerBound">crt.sh aramasının döndürdüğü adların, verilişin bütün satırları (ön ve son sertifika) üzerindeki
+    /// birleşimi. Arama yalnızca sorgulanan alan adına uyan adları verir; bu yüzden alt sınırdır.</param>
+    public static int? KnownNameCount(int? exact, int lowerBound) =>
+        exact ?? (lowerBound > Fraud.Evaluation.Clustering.PositiveClusters.MaxCertificateNames ? lowerBound : null);
 
     /// <summary>
     /// Ad gözlemi (Hafta 7): Ad sinyalleri (baseline, marka, numaralı ad) adı yalnızca buradan görür. Zaman taşımaz:

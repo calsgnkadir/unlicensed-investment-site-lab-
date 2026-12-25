@@ -69,14 +69,14 @@ public static class PositiveClusters
     /// firmalarının çok adlı paylaşımlı sertifikaları ilgisiz siteleri aynı kümeye koyar. 10 bir ölçümden değil sağduyudan gelir.
     /// </summary>
     /// <remarks>
-    /// SINIR: Elimizdeki ad sayısı alt sınırdır (<see cref="Observation.NameCount"/>). 10'u aşan sayı kesin olarak "çok adlı"
-    /// demektir; ama 10 ya da altı "az adlı" olduğunu KANITLAMAZ. Yani bu kural bazı paylaşımlı sertifikaları kaçırır.
+    /// 10 ya da altındaki sayı her zaman sertifikanın kendisinden okunmuş tam sayıdır (<see cref="Observation.NameCount"/>).
+    /// SINIR: Sayısı okunamayan sertifika kenar kurmaz; az adlı gerçek bir bağ bu yüzden kaçabilir (raporda ayrı sayılır).
     /// </remarks>
     public const int MaxCertificateNames = 10;
 
     /// <summary>Raporlarda sertifika kuralının yanına yazılan sınır metni.</summary>
     public const string CertificateNameLimitText =
-        "sınır: 10 sayısı sağduyudan gelir, ölçülmedi; ad sayısı alt sınırdır (crt.sh yalnızca sorgulanan alan adına uyan adları verir), çok adlı bir sertifika az adlı görünüp kenar kurabilir";
+        "sınır: 10 sayısı sağduyudan gelir, ölçülmedi; ad sayısı sertifikanın kendisinden okunur, okunamadıysa ve bilinen adlar 10'u aşmıyorsa sayı bilinmiyor sayılır ve kenar kurulmaz (gerçek bir bağ kaçabilir)";
 
     /// <summary>Ad gövdesi ya da çok kısaysa <c>null</c>. Örnek: <c>borsa-24.example</c> → <c>borsa</c>, <c>yatırım7.example</c> → <c>yatirim</c>.</summary>
     public static string? NameStem(string registrableDomain)
@@ -105,8 +105,8 @@ public static class PositiveClusters
         ArgumentNullException.ThrowIfNull(profileOf);
         var byId = observations.GroupBy(o => o.SubjectId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
-        // Sertifika → bilinen en büyük ad sayısı. Yükleyici aynı sertifikaya hep aynı sayıyı verir; farklı gelirse büyüğü alınır,
-        // çünkü her sayı bir alt sınırdır. null: hiçbir gözlemde sayı yok.
+        // Sertifika → bilinen en büyük ad sayısı. Yükleyici aynı sertifikaya hep aynı sayıyı verir; farklı gelirse büyüğü alınır
+        // (tutucu taraf: daha az kenar). null: hiçbir gözlemde sayı yok.
         var nameCountOf = new Dictionary<string, int?>(StringComparer.Ordinal);
         var keys = new List<(string Key, ClusterEdgeKind Kind, bool ViaCdn, string SubjectId)>();
         foreach (var s in positives.OrderBy(s => s.Id, StringComparer.Ordinal))

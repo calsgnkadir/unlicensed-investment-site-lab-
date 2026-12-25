@@ -276,6 +276,13 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             {
                 t.HasCheckConstraint("ck_certificates_issuer_no_email", "position('@' in issuer_name) = 0");
                 t.HasCheckConstraint("ck_certificates_validity", "not_after >= not_before");
+                // Sayı yalnızca "Known" durumunda vardır; hata hiçbir zaman 0 ad gibi görünemez.
+                t.HasCheckConstraint("ck_certificates_san_count",
+                    "COALESCE(san_status = 'Known', FALSE) = (san_name_count IS NOT NULL) AND (san_name_count IS NULL OR san_name_count > 0)");
+                // İkinci sayı ancak birincisi varsa olabilir ve ondan büyük olamaz.
+                t.HasCheckConstraint("ck_certificates_san_registrable",
+                    "san_registrable_domain_count IS NULL OR (san_name_count IS NOT NULL AND san_registrable_domain_count BETWEEN 1 AND san_name_count)");
+                t.HasCheckConstraint("ck_certificates_san_checked", "(san_status IS NULL) = (san_checked_at IS NULL)");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
@@ -290,6 +297,10 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             e.Property(x => x.LoggedAt).HasColumnName("logged_at");
             e.Property(x => x.IsPrecertificate).HasColumnName("is_precertificate");
             e.Property(x => x.ObservedAt).HasColumnName("observed_at").IsRequired();
+            e.Property(x => x.SanNameCount).HasColumnName("san_name_count");
+            e.Property(x => x.SanRegistrableDomainCount).HasColumnName("san_registrable_domain_count");
+            e.Property(x => x.SanStatus).HasColumnName("san_status").HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.SanCheckedAt).HasColumnName("san_checked_at");
 
             // Aynı sertifika iki kez gelirse yeni satır açılmaz.
             e.HasIndex(x => x.CrtShId).IsUnique().HasDatabaseName("ux_certificates_crtsh_id");
