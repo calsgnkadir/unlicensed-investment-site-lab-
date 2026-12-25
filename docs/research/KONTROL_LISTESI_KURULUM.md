@@ -201,6 +201,7 @@ Sınırlar: Alt sınıf zinciri (`P279*`) kullanılmadı, çünkü 60 saniye sı
 
 1. Ubuntu veritabanında `official_actions` kaydını say (171 olmalı, 175'e yakın README ifadesi eski olabilir). Eksikse `import-official-actions` komutuyla gizli CSV'den yükle (CSV yalnızca `data/private/` altında kopyalanır).
 2. `network` servisini durdur, elle tur (README'deki yöntem): `collect-crtsh`, sonra `collect-wayback` (komutlar var, [yerel] `Program.cs`). İkisi farklı sunuculara gittiği için aynı anda çalışabilir.
+   > **Güncelleme (2026-12-25):** `network` servisi durdurulmaz. crt.sh kullanan komutlar kaynak kilidini kendisi bekler ([deploy/linux/README.md](../../deploy/linux/README.md)).
 3. **crt.sh hızını önce ayarla** (Bölüm 5.1). Varsayılan 5 saniye, ayarla en az 12 saniyeye çıkar.
 4. Karşılaştırma (yalnızca sayı): Pozitiflerden kaçının sertifikası var, kaçının arşiv kaydı var. Windows veritabanıyla farkı yaz. Beklenmeyen büyük fark varsa nedenini araştırmadan ilerleme. Windows veritabanı silinmez, yalnızca karşılaştırma ve yedek.
 5. Değerlendirme komutları Ubuntu'daki veritabanıyla çalışır. `db` portu dışarı açık değil ([yerel]), bu yüzden değerlendirme Ubuntu içinde ya da `pg_dump` ile alınmış **salt okunur kopya** üzerinde yapılır (README "Veriyi Windows makineye taşıma"). Kilitli test yalnızca bir kez çalışır ve temiz commit ister, bunu Ubuntu'daki klonda çalıştırmak en az sürpriz verir.

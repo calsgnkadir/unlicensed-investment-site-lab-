@@ -15,7 +15,7 @@ Tarih: 9 Kasım 2026. Tüm erişim tarihleri 2026-11-09. Bu belge karar önerisi
 
 | # | Kaynak | Karar | Tek cümle |
 |---|---|---|---|
-| 1 | SPK bültenleri | Kullan | 78 bülten (2026/5 listede yok), 3 sayfa, PDF bağlantısı tahmin edilemez ama listeden çekilir. Kullanım şartı bulunamadı, yalnızca "tüm hakları saklıdır". |
+| 1 | SPK bültenleri | Kullan | 78 bülten (2026/5 listede var ama dosya adı `2026-5.docx.pdf` olduğu için Aşama 0 betiği almadı; düzeltme 2026-12-25), 3 sayfa, PDF bağlantısı tahmin edilemez ama listeden çekilir. Kullanım şartı bulunamadı, yalnızca "tüm hakları saklıdır". |
 | 2 | crt.sh | Koşullu | Resmi sınır yazılı değil. Eski bir resmi açıklama dakikada 60 istek diyor. 5 sn'de 1 istek ve hata ile "kayıt yok"u ayırmak şart. Ana kaynak olması riskli. |
 | 3 | Wayback CDX | Kullan | Resmi hız sınırı yok, topluluk yaklaşık 1 istek/sn ve 15 istek/dk eşiğini söylüyor. Şart sayfası açılamadı. |
 | 4 | Static CT | Koşullu | Canlı akış mümkün. Son 6-12 ayı log taramasıyla geriye dönük okumak bu proje için gerçekçi değil. |
@@ -33,7 +33,7 @@ Tarih: 9 Kasım 2026. Tüm erişim tarihleri 2026-11-09. Bu belge karar önerisi
 **Resmi erişim yolu.** Liste sayfası: <https://spk.gov.tr/spk-bultenleri/2026-yili-spk-bultenleri>. Erişim 2026-11-09. [okundu]
 
 - Sayfa başına 30 bülten, en yeni üstte. Sayfa 1: 2026/79 - 2026/50. Sayfa 2 (`?s=2`): 2026/49 - 2026/20. Sayfa 3 (`?s=3`): 2026/19 - 2026/1. Son sayfa 3. [okundu]
-- Toplam: **78 bülten**; 10 Kasım 2026'daki indirmede listede 2026/5 yoktu [ölçüldü] (en yeni 2026/79, 6 Kasım 2026; ilki 2026/1, 8 Ocak 2026). Sayfa başına 30 bülten üzerinden toplam 79 çıkıyor. [okundu, hesap]
+- Toplam: **78 bülten**; 10 Kasım 2026'daki indirmede 2026/5 alınmadı; bülten listede `2026-5.docx.pdf` adıyla var, betik bu adı tanımadı (düzeltme 2026-12-25, bkz. [research/SPK_BULTEN_TOPLAYICI.md](research/SPK_BULTEN_TOPLAYICI.md)) (en yeni 2026/79, 6 Kasım 2026; ilki 2026/1, 8 Ocak 2026). Sayfa başına 30 bülten üzerinden toplam 79 çıkıyor. [okundu, hesap]
 - Sayfalama biçimi: `?s=N`. Bağlantı gezgini "<<" ve "<" için `#` kullanıyor. [okundu]
 - PDF bağlantısı: `https://spk.gov.tr/data/{24 karakterlik onaltılık kimlik}/2026-{no}.pdf`. Kimlik her bülten için farklı ve numaradan türetilemez. Bu yüzden PDF adresini tahmin etme, listeden oku. [okundu]
 - Numaralama notu: Sayfa 3'te bir satır "2026-13" diye çıkıyor, diğerleri "2026/13" biçiminde. Ayrıştırıcı iki biçimi de kabul etmeli. [okundu]

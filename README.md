@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/calsgnkadir/unlicensed-investment-site-lab-/actions/workflows/ci.yml/badge.svg)](https://github.com/calsgnkadir/unlicensed-investment-site-lab-/actions/workflows/ci.yml)
 
-**Türkçe özet:** SPK'nın erişim engeli getirdiği yatırım siteleri, karardan önce halka açık teknik izlerinden (sertifika, arşiv, DNS, ağ) fark edilebilir miydi? Bu depo, bu soruyu ölçerek cevaplamaya çalışan bir araştırma laboratuvarı ve .NET backend projesidir. Ürün değildir, yatırım tavsiyesi değildir. Henüz tespit veya precision sonucu yok; kontrol grupları kuruluyor, kilitli test bekliyor.
+**Türkçe özet:** SPK'nın erişim engeli getirdiği yatırım siteleri, karardan önce halka açık teknik izlerinden (sertifika, arşiv, DNS, ağ) fark edilebilir miydi? Bu depo, bu soruyu ölçerek cevaplamaya çalışan bir araştırma laboratuvarı ve .NET backend projesidir. Ürün değildir, yatırım tavsiyesi değildir. Henüz tespit veya precision sonucu yok; kontrol gruplarının ilk dondurmaları yapıldı, kilitli test bekliyor.
 
 ---
 
@@ -54,10 +54,11 @@ Layout (`src/`):
 | `Fraud.Domain` | Entities, domain-name normalisation contracts, fetcher interfaces |
 | `Fraud.Collectors` | Static CT, crt.sh, Wayback, DNS, RIPEstat, InternetDB, monitoring, port audit, control-group tooling |
 | `Fraud.Infrastructure` | EF Core / PostgreSQL, SSRF-safe fetcher, observability |
+| `Fraud.Signals` | Domain-name and certificate signals, keyword baseline |
 | `Fraud.Evaluation` | Splits, metrics, commitments, locked-run guard |
 | `Fraud.Api` | ASP.NET Core API |
 
-Tests: `tests/Fraud.Integration.Tests` (Testcontainers), `tests/Fraud.Security.Tests`, `tests/Fraud.Evaluation.Tests`.
+Tests: `tests/Fraud.Integration.Tests` (Testcontainers), `tests/Fraud.Security.Tests`, `tests/Fraud.Evaluation.Tests`, `tests/Fraud.Signals.Tests`.
 
 ## Engineering highlights
 
@@ -75,9 +76,9 @@ All numbers are aggregate. No domain names or IPs are published. The label is "o
 
 **Phase 0 (feasibility, 2026-11-13).** Source: `docs/phase0/ASAMA0_SONUC.md`.
 
-- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**.
+- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**. Bulletin 2026/5 was missed because of its file name and is not in these numbers (noted 2026-12-25; whether to add it is not yet decided).
 - Certificate before the decision date: **171 / 171**. Median gap between first certificate and decision: **148 days** (quartiles 36 and 380; range 2 to 5961 days).
-- Limits: this is a weak gate, not evidence of detection. There is no control group yet, so the false alarm rate is not measured; controls will also have certificates nearly 100% of the time. About 26% of domains (44 / 171) have a first certificate older than a year, so "first certificate" often does not mean "site launch". 171 domains from one country, one agency and one year is a small sample.
+- Limits: this is a weak gate, not evidence of detection. Phase 0 had no control group, so the false alarm rate is not measured; controls will also have certificates nearly 100% of the time. About 26% of domains (44 / 171) have a first certificate older than a year, so "first certificate" often does not mean "site launch". 171 domains from one country, one agency and one year is a small sample.
 
 **Archive content (sample).** Source: same document.
 
@@ -109,7 +110,23 @@ Multi-round review found **41 numbered findings**, all marked closed in the docu
 
 ## Status and roadmap
 
-Weeks 1-6 are done (data foundation, collectors, CT client, DNS/ASN/port records, monitoring, evaluation harness). Control groups are being built. Next: Week 7 domain and certificate signals, compared against a simple keyword baseline. Then network analysis and rule freezing, the forward test, API and result page, and the final report. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+Weeks 1-8 code is done: data foundation, collectors, CT client, DNS/ASN/port records, monitoring, evaluation harness, domain and certificate signals with a keyword baseline and ablation, network description, clustering, and the notification policy ([docs/BILDIRIM_POLITIKASI.md](docs/BILDIRIM_POLITIKASI.md)). Code being done does not mean anything has been detected: **no detection results yet.**
+
+Control groups frozen so far (commitments in [docs/evaluation/commitments/](docs/evaluation/commitments/)); these are set sizes, not results, so no false alarm rate applies yet:
+
+| Group | Names |
+|---|---|
+| G1 | 66 |
+| G2 | 106 |
+| G4a | 300 |
+| G4b, weeks 47 and 48 of 2026 | 46 + 46 |
+| G3, weeks 47 and 48 of 2026 | 5 + 0 |
+
+The G3a precondition trial failed (too few names in all 3 attempts).
+
+**Data limit: DNS gap.** No DNS measurements were taken from 2026-11-30 to 2026-12-24, because the network service was stopped for a control build and not restarted. The gap cannot be filled afterwards.
+
+Next: the SPK bulletin collector, rule freeze, the forward test and an evidence-report command-line tool. Then the API and result page, and the final report. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 The forward test continues after the project report, and with few expected matches the report will give raw counts rather than percentages.
 

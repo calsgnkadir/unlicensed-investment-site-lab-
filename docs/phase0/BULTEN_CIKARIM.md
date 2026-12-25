@@ -12,10 +12,12 @@ Tarih: 10 Kasım 2026
 
 ## Sayılar
 
+**Düzeltme (2026-12-25):** Bu belgede daha önce "2026-5 listede yok" yazıyordu. Bu yanlıştı. 2026/5 bülteni var. Dosya adı `2026-5.docx.pdf` olduğu için Aşama 0 betiği onu atladı, çünkü yalnızca `2026-N.pdf` biçimini alıyordu. Kaynak: [SPK_BULTEN_TOPLAYICI.md](../research/SPK_BULTEN_TOPLAYICI.md). Bültendeki alan adlarının veriye eklenip eklenmeyeceğine henüz karar verilmedi, karar Kadircan'ın. Aşağıdaki sayıların hiçbiri değiştirilmedi ve 2026/5'i içermez.
+
 | Ölçü | Sayı |
 |---|---|
 | İndirilen PDF | 78 |
-| İndirilemeyen PDF | 0 (listede 78 bülten var, 2026-5 listede yok) |
+| İndirilemeyen PDF | 0 (betiğin seçtiği 78 bülten için; 2026/5 için aşağıdaki nota bak) |
 | İşlenen sayfa | 314 |
 | Toplam aday satırı | 1024 |
 | alan_adi | 323 |
@@ -45,5 +47,5 @@ Geriye kalan: 301 satır (287 tam_url, 9 alan_adi, 5 alt_alan_adi), 192 farklı 
 - Çıkarım hataları türden tarif edilirse: adres ve "Km" gibi kısaltmalar alan adı sanılıyor; tarih okuma çoğu bültende başarısız.
 - Satır ortasında bölünen adresler yakalanmaz, kaçırılan alan adı sayısı bilinmiyor.
 - Taranmış (görüntü) sayfa yok sayıldı, OCR yok. Böyle sayfa sayısı ölçülmedi.
-- Bu sayılar yalnızca 2026 bültenleri içindir (78 PDF). Önceki yıllar kapsam dışı.
+- Bu sayılar yalnızca 2026 bültenleri içindir (78 PDF, 2026/5 hariç). Önceki yıllar kapsam dışı.
 - Yatırım tavsiyesi değildir.

@@ -128,4 +128,5 @@ Kategoriye göre ortanca süre: diğer 146,5 gün (112 alan adı), kaldıraçlı
 - Etiket, "SPK erişim engeli listesinde" demektir, "dolandırıcı" demek değildir.
 - crt.sh, bütün CT loglarını eksiksiz göstermeyebilir. `%.alanadi` sorgusu alt alan adlarının sertifikalarını da kapsar.
 - Bültende yanlış yazılmış bir adres veride de yanlış kalır.
+- **Not (2026-12-25):** 2026/5 bülteni dosya adı (`2026-5.docx.pdf`) yüzünden taranmadı. Buradaki sayılar onu içermez. Eklenip eklenmeyeceği henüz karar bekliyor.
 - Bu belge yatırım tavsiyesi değildir.
