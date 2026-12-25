@@ -1,5 +1,7 @@
 # Sinyal kodu okuma rehberi (Hafta 7)
 
+> **Not (2026-12-26):** G3 artık yalnızca betimleyicidir. Rapor G3 için yanlış alarm oranı yazmaz, yalnızca ham sayı yazar ([DECISIONS.md](../DECISIONS.md), 2026-12-25, karar 4). Aşağıda "G3'teki yanlış alarm oranı" diyen yerleri "G3'teki ham alarm sayısı" diye oku. Eşik kuralı değişmedi. `EvaluationRunner.cs` ve `MetricsCalculator.cs` satır numaraları kaydı, fonksiyon adıyla ara. Yeni kuralın okuması: [HAFTA8_AG_KUME_OKUMA.md](HAFTA8_AG_KUME_OKUMA.md), Bölüm 2.13.
+
 Hafta 6'da sınavı yazdık. Hafta 7'de ilk gerçek öğrenciler sınava giriyor: Ada ve sertifikaya bakan dört sinyal, bir isteğe bağlı sinyal ve bunları birleştiren toplam. Kadircan, senin işin her satırı mülakatta anlatabilecek hale gelmek.
 
 Nasıl çalışacaksın:

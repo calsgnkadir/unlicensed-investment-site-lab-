@@ -317,3 +317,13 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 2026-12-25 karar 2 koda geçirilirken bir sınır bulundu. crt.sh sorgusu alan adına göre yapıldığı için kayıtta yalnızca o alan adına uyan adlar var. Elimizdeki sayı gerçek ad sayısının **alt sınırıdır**. 10'dan fazla ad kesin olarak "çok adlı" demektir, 10 ya da altı "az adlı" olduğunu göstermez. 100 adlı bir barındırma sertifikası bizde 2-4 adlı görünüp yine kenar kurabilir. Yani kural, hedeflediği durumun büyük bölümünü kaçırabilir. Bu sınır kodda ve raporda yazıyor. Kural bu kayıtta değişmedi.
 
 **Açık soru (Kadircan'a sorulacak, sonuç görülmeden):** En az iki pozitifte ortak olan sertifikaların bütün ad listesi crt.sh'ten ayrıca çekilsin mi, yoksa sınır yalnızca raporda mı yazsın?
+
+## 2026-12-26: Ortak sertifikaların bütün ad listesi crt.sh'ten çekilir
+
+**Karar (Kadircan, sinyal ve küme sonucu görülmeden):** En az iki pozitifte ortak olan sertifikaların tam kaydı crt.sh'ten kimlik numarasıyla çekilir ve ad sayısı sertifikanın kendisinden okunur. Yukarıdaki açık sorunun cevabıdır. 10 ad sınırı değişmedi.
+
+**Kurallar:**
+- Yalnızca ortak sertifikalar sorgulanır. Sitelere istek gitmez. crt.sh hızı ve kilidi öteki toplayıcılarla aynıdır.
+- Yalnızca ad **sayısı** saklanır. Adların kendisi saklanmaz, loga ve rapora yazılmaz: Listede SPK kararı olmayan siteler olabilir (Kural 4).
+- Tam sayı alınamazsa sertifika "ad sayısı bilinmiyor" sayılır ve kenar kurmaz. İstisna: Elimizdeki alt sınır zaten 10'u aşıyorsa sertifika kesin olarak "çok adlı"dır.
+- Çekme, kural donmadan ve kilitli testten önce yapılır.
