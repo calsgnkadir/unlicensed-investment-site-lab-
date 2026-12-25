@@ -498,6 +498,11 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
 
 ## Değişiklik kaydı
 
+- 2026-12-25 (hafta 2026-W48 kurulum sonucu, sinyal sonucu görülmeden; kurulum haftanın tarihlerine göre seçer, geç kurulması seçimi değiştirmez):
+  - **G3 W48:** 0 alan adı seçildi, taahhüt oluşmadı (boş seçimde taahhüt yazılmaz). 600 crt.sh sorgusu, 280 hata (E20, %47), 289 yeni değil, 31 crt.sh kaydı yok. Pozitifle çakışan (E01): K'da 5. Başka grupta (E02): K'da 3.
+  - **G4b W48:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w48.json`. 600 sorgu, 206 hata (E20), 49 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 83, Old'da 216.
+  - **Not:** G3 iki haftada toplam 5 ada ulaştı. Hata oranı yüksek ve "yeni" ad nadir. Kural değiştirilmedi. G3'ün rapordaki rolü Kadircan'a ayrıca sorulacak.
+
 - 2026-11-25 (G2 Wikidata kurulum sonucu, sinyal sonucu görülmeden):
   - **Sorgu:** Donmuş sorgu (SHA-256 `4b6f1ed9…ab92`, tohum `kontrol-g2-wikidata-2026-11-21`) ilk denemede başarılı oldu (HTTP 200, 48.444 bayt, 2026-11-25T18:30:03Z). Ham cevabın SHA-256 değeri `cb676d77c7223311890ec1e0596a7292b93893026a3a0dbffd97887450517c4b`. İkinci ve üçüncü deneme gerekmedi.
   - **Seçilen:** 106 alan adı. Taahhüt dosyası: `docs/evaluation/commitments/kontrol-g2.json`. Ayrıntı: 133 satır, 89 Wikidata öğesi, 27 tekrar, 0 geçersiz satır, 0 normalleştirilemeyen. 300 hedefine ulaşılmadı. 100'ün üstünde kaldığı için oranlar raporlanır.
