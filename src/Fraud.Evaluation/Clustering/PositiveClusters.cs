@@ -16,6 +16,7 @@ namespace Fraud.Evaluation.Clustering;
 /// <param name="LinkedBy">Kenar türüne göre en az bir kenarı olan pozitif sayısı (yalnızca kullanılan kenarlar).</param>
 /// <param name="HeldBackByCdn">Yalnızca CDN/bulut üzerinden bağlanacak olan, başka hiçbir ağ kenarı olmayan pozitif sayısı.</param>
 /// <param name="MovedIfUsedInSplit">Bu kümeler bölmeye verilseydi bölmesi değişecek pozitif sayısı. Bölme DEĞİŞTİRİLMEDİ.</param>
+/// <param name="Skipped">Kenar kurulmayan ortak sertifikaların sayıları.</param>
 public sealed record ClusterAnalysis(
     int Positives,
     IReadOnlyDictionary<string, string> ClusterOf,
@@ -23,7 +24,19 @@ public sealed record ClusterAnalysis(
     int MultiBulletinClusters,
     IReadOnlyDictionary<ClusterEdgeKind, int> LinkedBy,
     int HeldBackByCdn,
-    int MovedIfUsedInSplit);
+    int MovedIfUsedInSplit,
+    SkippedCertificates Skipped);
+
+/// <summary>
+/// En az iki pozitifte görülen ama kenar KURULMAYAN sertifikaların sayıları (DECISIONS 2026-12-25, karar 2). Tek pozitifte görülen
+/// sertifika zaten kenar kuramazdı; buraya sayılmaz.
+/// </summary>
+/// <param name="OverNameLimit">Bilinen ad sayısı <see cref="PositiveClusters.MaxCertificateNames"/>'i aşan sertifika.</param>
+/// <param name="UnknownNameCount">Ad sayısı bilinmeyen sertifika.</param>
+public sealed record SkippedCertificates(int OverNameLimit, int UnknownNameCount);
+
+/// <summary>Kenarlar ve sınır yüzünden kurulmayanların sayısı.</summary>
+public sealed record EdgeSet(IReadOnlyList<ClusterEdge> Edges, SkippedCertificates Skipped);
 
 /// <summary>
 /// Basit küme analizi (ROADMAP Hafta 8): SPK pozitiflerini ortak sertifika, ad gövdesi ve CDN dışı ortak ağ ile bağlar.
@@ -31,7 +44,8 @@ public sealed record ClusterAnalysis(
 /// <remarks>
 /// <para><b>Kenar kuralları</b> (KONTROL_GRUBU_YONTEMI.md 7.5):</para>
 /// <list type="number">
-/// <item>Ortak sertifika: Aynı veriliş kimliği (yayıncı + seri, <c>c-…</c>). Ön sertifika ile son sertifika aynı kimliği taşır.</item>
+/// <item>Ortak sertifika: Aynı veriliş kimliği (yayıncı + seri, <c>c-…</c>). Ön sertifika ile son sertifika aynı kimliği taşır.
+/// Yalnızca en çok <see cref="MaxCertificateNames"/> adlı sertifika kenar kurar; ad sayısı bilinmeyen sertifika kurmaz.</item>
 /// <item>Ad gövdesi: Kayıtlı adın soldaki etiketi, Türkçe harfler katlanmış, rakamlar ve uçtaki tireler atılmış. En az
 /// <see cref="MinStemLength"/> karakter. Benzerlik puanı DEĞİL, birebir eşitlik.</item>
 /// <item>Ortak ağ: Aynı IP ya da aynı /24 (IPv6 /48). İki tarafın IP'si de görünüm anında ASN'i bilinen ve CDN/bulut DIŞI
@@ -49,6 +63,20 @@ public static class PositiveClusters
     /// Neden: Rakamları atınca "fx", "abc" gibi kısa gövdeler ilgisiz pek çok adı bağlardı; rakamdan ibaret adlar boş gövde verirdi.
     /// </summary>
     public const int MinStemLength = 5;
+
+    /// <summary>
+    /// Ortak sertifika kenarı için en çok ad sayısı, 10 dahil (karar 2026-12-25, hiçbir sonuç görülmeden). Neden: Barındırma
+    /// firmalarının çok adlı paylaşımlı sertifikaları ilgisiz siteleri aynı kümeye koyar. 10 bir ölçümden değil sağduyudan gelir.
+    /// </summary>
+    /// <remarks>
+    /// SINIR: Elimizdeki ad sayısı alt sınırdır (<see cref="Observation.NameCount"/>). 10'u aşan sayı kesin olarak "çok adlı"
+    /// demektir; ama 10 ya da altı "az adlı" olduğunu KANITLAMAZ. Yani bu kural bazı paylaşımlı sertifikaları kaçırır.
+    /// </remarks>
+    public const int MaxCertificateNames = 10;
+
+    /// <summary>Raporlarda sertifika kuralının yanına yazılan sınır metni.</summary>
+    public const string CertificateNameLimitText =
+        "sınır: 10 sayısı sağduyudan gelir, ölçülmedi; ad sayısı alt sınırdır (crt.sh yalnızca sorgulanan alan adına uyan adları verir), çok adlı bir sertifika az adlı görünüp kenar kurabilir";
 
     /// <summary>Ad gövdesi ya da çok kısaysa <c>null</c>. Örnek: <c>borsa-24.example</c> → <c>borsa</c>, <c>yatırım7.example</c> → <c>yatirim</c>.</summary>
     public static string? NameStem(string registrableDomain)
@@ -69,7 +97,7 @@ public static class PositiveClusters
     /// Bütün kenarlar. CDN/bulut üzerinden gelen ağ kenarları da üretilir ama <see cref="ClusterEdge.ViaCdnOrCloud"/> ile
     /// işaretlenir: <see cref="ClusterBuilder"/> onları KULLANMAZ. Yalnızca "CDN olmasaydı kaç bağ olurdu" sayısı için tutulur.
     /// </summary>
-    public static IReadOnlyList<ClusterEdge> Edges(
+    public static EdgeSet Edges(
         IReadOnlyList<Subject> positives, IReadOnlyList<Observation> observations, Func<Subject, NetworkProfile> profileOf)
     {
         ArgumentNullException.ThrowIfNull(positives);
@@ -77,14 +105,21 @@ public static class PositiveClusters
         ArgumentNullException.ThrowIfNull(profileOf);
         var byId = observations.GroupBy(o => o.SubjectId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
+        // Sertifika → bilinen en büyük ad sayısı. Yükleyici aynı sertifikaya hep aynı sayıyı verir; farklı gelirse büyüğü alınır,
+        // çünkü her sayı bir alt sınırdır. null: hiçbir gözlemde sayı yok.
+        var nameCountOf = new Dictionary<string, int?>(StringComparer.Ordinal);
         var keys = new List<(string Key, ClusterEdgeKind Kind, bool ViaCdn, string SubjectId)>();
         foreach (var s in positives.OrderBy(s => s.Id, StringComparer.Ordinal))
         {
             // Sinyallerle aynı görünüm: karar gününden önce bilinmeyen sertifika burada hiç yok.
             var view = AsOfView.Create(s, s.ReferenceTime!.Value.AddTicks(-1), byId.GetValueOrDefault(s.Id) ?? []);
-            foreach (var certificate in view.Observations.Where(o => o.Kind == ObservationKinds.Certificate && o.Value is not null).Select(o => o.Value!).Distinct())
+            foreach (var certificate in view.Observations.Where(o => o.Kind == ObservationKinds.Certificate && o.Value is not null))
             {
-                keys.Add(("cert|" + certificate, ClusterEdgeKind.SharedCertificate, false, s.Id));
+                // Aynı sertifika iki satırdan gelebilir (ön ve son); tekrar eden birim aşağıda Distinct ile düşer.
+                var key = "cert|" + certificate.Value;
+                keys.Add((key, ClusterEdgeKind.SharedCertificate, false, s.Id));
+                var known = nameCountOf.GetValueOrDefault(key);
+                nameCountOf[key] = known is null || certificate.NameCount > known ? certificate.NameCount : known;
             }
 
             if (view.Observations.FirstOrDefault(o => o.Kind == ObservationKinds.Name)?.Value is { } name && NameStem(name) is { } stem)
@@ -104,10 +139,28 @@ public static class PositiveClusters
         }
 
         var edges = new List<ClusterEdge>();
+        var overLimit = 0;
+        var unknownCount = 0;
         foreach (var group in keys.GroupBy(k => k.Key, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var members = group.Select(k => k.SubjectId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             var first = group.First();
+            if (first.Kind == ClusterEdgeKind.SharedCertificate && members.Count > 1)
+            {
+                // Karar 2026-12-25: sayı bilinmiyorsa "az adlıdır" diye varsaymayız, kenar kurmayız. İki neden ayrı sayılır.
+                if (nameCountOf[group.Key] is not { } nameCount)
+                {
+                    unknownCount++;
+                    continue;
+                }
+
+                if (nameCount > MaxCertificateNames)
+                {
+                    overLimit++;
+                    continue;
+                }
+            }
+
             // Zincir: a–b, b–c, ... Bileşen için yeterli; bütün çiftleri yazmak gereksiz büyürdü.
             for (var i = 1; i < members.Count; i++)
             {
@@ -115,7 +168,7 @@ public static class PositiveClusters
             }
         }
 
-        return edges;
+        return new EdgeSet(edges, new SkippedCertificates(overLimit, unknownCount));
     }
 
     public static ClusterAnalysis Analyze(
@@ -128,7 +181,7 @@ public static class PositiveClusters
             throw new ArgumentException("Küme analizi yalnızca pozitiflerle çalışır.", nameof(positives));
         }
 
-        var edges = Edges(positives, observations, profileOf);
+        var (edges, skipped) = Edges(positives, observations, profileOf);
         var clusterOf = ClusterBuilder.Build(positives.Select(s => s.Id), edges);
         var sizes = clusterOf.Values.GroupBy(c => c, StringComparer.Ordinal).Select(g => g.Count()).OrderDescending().ToList();
 
@@ -144,7 +197,8 @@ public static class PositiveClusters
         var heldBack = edges.Where(e => e.ViaCdnOrCloud).SelectMany(e => new[] { e.A, e.B }).Distinct(StringComparer.Ordinal)
             .Count(id => !networkLinked.Contains(id));
 
-        return new ClusterAnalysis(positives.Count, clusterOf, sizes, multiBulletin, linkedBy, heldBack, MovedIfUsedInSplit(positives, clusterOf, config));
+        return new ClusterAnalysis(positives.Count, clusterOf, sizes, multiBulletin, linkedBy, heldBack, MovedIfUsedInSplit(positives, clusterOf, config),
+            skipped);
     }
 
     /// <summary>
@@ -172,6 +226,7 @@ public static class PositiveClusters
     /// </summary>
     /// <param name="positives">Bütün pozitifler (ayar, test ve dışarıda kalanlar). Dışarıda kalan bir pozitif de iki pozitifi
     /// zincirle bağlayabilir; kümeyi yalnızca bir bölmeyle sınırlamak gerçek bağları koparırdı.</param>
+    /// <param name="edges"><see cref="Edges"/> sonucu, aynı pozitiflerle.</param>
     /// <param name="tuningIds">Ayar bölmesindeki pozitiflerin kimlikleri.</param>
     /// <remarks>
     /// <para>Kural <see cref="Edges"/> ile aynıdır, ayrı bir kural yazılmadı: Küme kuralı dondurulan kurallarla birlikte donar.</para>
@@ -180,20 +235,28 @@ public static class PositiveClusters
     /// tahmin değil, "aynı operatör mü" sorusunun cevabıdır; tahminlerin hiçbiri bu kümeyi görmez.</para>
     /// </remarks>
     public static IReadOnlySet<string> SameClusterAsTuning(
-        IReadOnlyList<Subject> positives, IReadOnlyList<Observation> observations, Func<Subject, NetworkProfile> profileOf,
-        IReadOnlySet<string> tuningIds)
+        IReadOnlyList<Subject> positives, IReadOnlyList<ClusterEdge> edges, IReadOnlySet<string> tuningIds)
     {
         ArgumentNullException.ThrowIfNull(positives);
+        ArgumentNullException.ThrowIfNull(edges);
         ArgumentNullException.ThrowIfNull(tuningIds);
         if (positives.Any(s => !s.IsPositive))
         {
             throw new ArgumentException("Küme kuralı yalnızca pozitiflerle çalışır.", nameof(positives));
         }
 
-        var clusterOf = ClusterBuilder.Build(positives.Select(s => s.Id), Edges(positives, observations, profileOf));
+        var clusterOf = ClusterBuilder.Build(positives.Select(s => s.Id), edges);
         var tuningClusters = tuningIds.Where(clusterOf.ContainsKey).Select(id => clusterOf[id]).ToHashSet(StringComparer.Ordinal);
         // Ayar pozitifinin kendisi de bu kümededir; çağıran yalnızca test pozitiflerine bakar.
         return clusterOf.Where(kv => tuningClusters.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>Kenar kurulmayan ortak sertifikalar; iki sayı ayrı, küçük hücre kuralıyla. İki raporda da aynı metin.</summary>
+    public static string SkippedText(SkippedCertificates skipped)
+    {
+        ArgumentNullException.ThrowIfNull(skipped);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"Kenar kurulmayan ortak sertifika: {MaxCertificateNames}'dan fazla ad={EvaluationReport.Cell(skipped.OverNameLimit)}, ad sayısı bilinmiyor={EvaluationReport.Cell(skipped.UnknownNameCount)} | {CertificateNameLimitText}");
     }
 
     /// <summary>Konsol metni. Küçük hücre kuralı ölçüm raporuyla aynı; alt satır, üst satırı küçük hücreyse yazılmaz.</summary>
@@ -235,6 +298,7 @@ public static class PositiveClusters
         }
 
         sb.Append("  Ortak sertifikayla bağlanan pozitif: ").AppendLine(EvaluationReport.Format(Count(a.LinkedBy[ClusterEdgeKind.SharedCertificate], a.Positives)));
+        sb.Append("    ").AppendLine(SkippedText(a.Skipped));
         sb.Append("  Ad gövdesiyle bağlanan pozitif: ").Append(EvaluationReport.Format(Count(a.LinkedBy[ClusterEdgeKind.NameStem], a.Positives)))
             .AppendLine(string.Create(c, $" | sınır: birebir gövde eşitliği, en az {MinStemLength} karakter; benzer ama farklı adlar bağlanmaz"));
         sb.Append("  CDN/bulut dışı ortak ağla bağlanan pozitif: ").Append(EvaluationReport.Format(Count(a.LinkedBy[ClusterEdgeKind.SharedNetwork], a.Positives)))

@@ -426,6 +426,43 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         Assert.Equal(0, new Fraud.Signals.CertificateBurstSignal(windowDays: 30, minCertificates: 2).Score(view));
     }
 
+    /// <summary>
+    /// DECISIONS 2026-12-25, karar 2: Ad sayısı aynı verilişin bütün satırlarındaki farklı adların birleşimidir (ön 6 ad + son 6 ad,
+    /// biri ortak = 11). Adı hiç olmayan sertifikada sayı 0 değil null'dır: bilinmiyor.
+    /// </summary>
+    [Fact]
+    public async Task Certificate_name_count_is_the_union_over_rows_and_null_when_unknown()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var d = Domain("poz-d.example");
+        db.Domains.Add(d);
+        db.OfficialActions.Add(new OfficialAction(d, OfficialActionSource.SpkBulletin, "2026/40", new DateOnly(2026, 6, 20), OfficialActionCategory.Other,
+            new Uri("https://spk.gov.tr/bulten/ornek"), d.Host, Now));
+        await db.SaveChangesAsync(ct);
+        var notBefore = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        var notAfter = notBefore.AddDays(90);
+        var pre = Enumerable.Range(0, 6).Select(i => "a" + i + ".poz-d.example").ToArray();
+        var final = Enumerable.Range(5, 6).Select(i => "a" + i + ".poz-d.example").ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO certificates (crtsh_id, serial_number, issuer_ca_id, issuer_name, common_name, names, not_before, not_after, logged_at, is_precertificate, observed_at)
+            VALUES (21, 'aa', 7, 'C=US, O=Test CA', NULL, {pre}, {notBefore}, {notAfter}, NULL, TRUE, {Now}),
+                   (22, 'aa', 7, 'C=US, O=Test CA', NULL, {final}, {notBefore}, {notAfter}, NULL, FALSE, {Now}),
+                   (23, 'bb', 7, 'C=US, O=Test CA', NULL, {Array.Empty<string>()}, {notBefore}, {notAfter}, NULL, FALSE, {Now})
+            """, ct);
+        foreach (var id in await db.Certificates.Select(x => x.Id).ToListAsync(ct))
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO certificate_domains (certificate_id, domain_id, observed_at) VALUES ({id}, {d.Id}, {Now})", ct);
+        }
+
+        var data = await new EvaluationDataLoader(db, new PublicSuffixDomainNormalizer(), new byte[32])
+            .LoadAsync(null, KnownAtPolicy.DefaultArchiveDelay, prospective: false, ct);
+
+        var counts = data.Observations.Where(o => o.Kind == ObservationKinds.Certificate).ToLookup(o => o.Value, o => o.NameCount);
+        Assert.Equal([11, 11], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "aa")]);
+        Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "bb")]);
+    }
+
     [Theory]
     [InlineData("00:AB:12", "ab12")]
     [InlineData(" 0ab12 ", "AB12")]

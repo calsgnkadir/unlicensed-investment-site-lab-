@@ -135,11 +135,12 @@ public sealed class AfterAndSensitivityTests
     private static string P(int i) => "p" + i.ToString("D4", CultureInfo.InvariantCulture);
 
     /// <summary>Ayar pozitifi p0000 ile verilen test pozitifleri aynı sertifikayı (c-ortak), iki tarafın kararından önce taşır.</summary>
-    private static (List<Subject> Subjects, List<Observation> Observations) WithSharedCertificate(IEnumerable<int> testIndexes, DateTimeOffset knownAt)
+    private static (List<Subject> Subjects, List<Observation> Observations) WithSharedCertificate(
+        IEnumerable<int> testIndexes, DateTimeOffset knownAt, int? names = 2)
     {
         var (subjects, observations) = Synthetic.Build(tuningPositives: 100, testPositives: 100, controls: 500);
-        observations.Add(new Observation(P(0), ObservationKinds.Certificate, knownAt, knownAt, "c-ortak"));
-        observations.AddRange(testIndexes.Select(i => new Observation(P(i), ObservationKinds.Certificate, knownAt, knownAt, "c-ortak")));
+        observations.Add(new Observation(P(0), ObservationKinds.Certificate, knownAt, knownAt, "c-ortak", names));
+        observations.AddRange(testIndexes.Select(i => new Observation(P(i), ObservationKinds.Certificate, knownAt, knownAt, "c-ortak", names)));
         return (subjects, observations);
     }
 
@@ -169,9 +170,8 @@ public sealed class AfterAndSensitivityTests
         Assert.Contains("Çıkarılan test pozitifi: 10", text, StringComparison.Ordinal);
         Assert.DoesNotContain("p0", text, StringComparison.Ordinal);
         // Onaylı ölçüt (DECISIONS 2026-11-30) metne bağlı; eski "fark büyükse" cümlesi yok.
-        Assert.Contains("aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\"", text, StringComparison.Ordinal);
-        Assert.Contains("Küme aralıklarıyla: grup sızıntısı", text, StringComparison.Ordinal);
-        Assert.Contains("Bülten aralıklarıyla: ", text, StringComparison.Ordinal);
+        Assert.Contains("bülten bootstrap aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\"", text, StringComparison.Ordinal);
+        Assert.Contains("Hüküm (birincil, bülten aralığı): grup sızıntısı", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Fark büyükse", text, StringComparison.Ordinal);
     }
 
@@ -190,16 +190,67 @@ public sealed class AfterAndSensitivityTests
 
         // Ayrık aralıklar, ama satırlar basılabilir: "var" yazılır. Aynı sayılar küçük hücrede hiç karar yazdırmaz.
         // 50/100 bütün; 20 çıkarılan (15 isabet), kalan 35/80. Aralıklar elle verildi, yalnızca metin kuralı sınanıyor.
+        var none = new SkippedCertificates(0, 0);
         var all = new Metrics.RateResult(50, 100, 0.5, new Metrics.Interval(0.45, 0.55), new Metrics.Interval(0.46, 0.56));
         var without = new Metrics.RateResult(35, 80, 0.4375, new Metrics.Interval(0.38, 0.44), new Metrics.Interval(0.37, 0.45));
-        var text = EvaluationReport.SensitivityText(all, new ClusterSensitivity(20, without, false));
-        Assert.Contains("Küme aralıklarıyla: grup sızıntısı var", text, StringComparison.Ordinal);
-        Assert.Contains("Bülten aralıklarıyla: grup sızıntısı var", text, StringComparison.Ordinal);
+        var text = EvaluationReport.SensitivityText(all, new ClusterSensitivity(20, without, false, none));
+        Assert.Contains("Hüküm (birincil, bülten aralığı): grup sızıntısı var", text, StringComparison.Ordinal);
 
-        var hidden = EvaluationReport.SensitivityText(all, new ClusterSensitivity(3, without with { Total = 97 }, false));
-        Assert.Contains("Küme aralıklarıyla: " + EvaluationReport.NotApplied, hidden, StringComparison.Ordinal);
-        Assert.Contains("Bülten aralıklarıyla: " + EvaluationReport.NotApplied, hidden, StringComparison.Ordinal);
-        Assert.DoesNotContain("aralıklarıyla: grup sızıntısı", hidden, StringComparison.Ordinal);
+        var hidden = EvaluationReport.SensitivityText(all, new ClusterSensitivity(3, without with { Total = 97 }, false, none));
+        Assert.Contains("Hüküm (birincil, bülten aralığı): " + EvaluationReport.NotApplied, hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("aralığı): grup sızıntısı", hidden, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Recall'lardan birinin kendi hücresi küçükse "Fark" ve hüküm yazılmaz: Fark, gizlenen isabet sayısını geri verirdi.
+    /// </summary>
+    [Theory]
+    [InlineData(12, 100, 20, 3)]  // kalan 3/80 gizli; çıkarılanlar 9/20 küçük değil
+    [InlineData(97, 100, 20, 85)] // bütün 97/100: tümleyeni 3, gizli; çıkarılanlar 12/20
+    public void A_small_recall_cell_also_hides_the_difference(int hits, int total, int excluded, int hitsWithout)
+    {
+        static Metrics.RateResult Rate(int h, int t) => new(h, t, (double)h / t, new Metrics.Interval(0, 0.1), new Metrics.Interval(0, 0.1));
+        var text = EvaluationReport.SensitivityText(Rate(hits, total),
+            new ClusterSensitivity(excluded, Rate(hitsWithout, total - excluded), false, new SkippedCertificates(0, 0)));
+
+        Assert.DoesNotContain("yüzde puanı", text, StringComparison.Ordinal);
+        Assert.Contains("aralığı): " + EvaluationReport.NotApplied, text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// DECISIONS 2026-12-25, karar 3: İki aralık türü ters şey söylediğinde bile tek hüküm vardır ve bültenden gelir. Küme aralığı
+    /// yine basılır (bilgi).
+    /// </summary>
+    [Theory]
+    [InlineData(true, "grup sızıntısı bu ölçütle görülmedi")] // küme ayrık, bülten örtüşüyor
+    [InlineData(false, "grup sızıntısı var")]                  // küme örtüşüyor, bülten ayrık
+    public void Leak_verdict_comes_only_from_the_bulletin_interval(bool clusterDisjoint, string expected)
+    {
+        var (wide, wideWithout) = (new Metrics.Interval(0.30, 0.70), new Metrics.Interval(0.31, 0.71));
+        var (apart, apartWithout) = (new Metrics.Interval(0.48, 0.52), new Metrics.Interval(0.42, 0.45));
+        var all = new Metrics.RateResult(50, 100, 0.5, clusterDisjoint ? apart : wide, clusterDisjoint ? wide : apart);
+        var without = new Metrics.RateResult(35, 80, 0.4375, clusterDisjoint ? apartWithout : wideWithout, clusterDisjoint ? wideWithout : apartWithout);
+
+        var text = EvaluationReport.SensitivityText(all, new ClusterSensitivity(20, without, false, new SkippedCertificates(0, 0)));
+
+        var verdict = Assert.Single(text.Split('\n'), l => l.Contains(": grup sızıntısı", StringComparison.Ordinal));
+        Assert.Equal("    Hüküm (birincil, bülten aralığı): " + expected, verdict.TrimEnd());
+        Assert.Contains("küme %95 [", text, StringComparison.Ordinal);
+        Assert.Contains("küme aralığı yalnızca bilgidir", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Certificate_with_eleven_names_excludes_nobody_and_is_counted_in_the_report()
+    {
+        // Aynı veri 2 adla 10 test pozitifini çıkarıyordu (yukarıdaki test); 11 adla kenar yok.
+        var (subjects, observations) = WithSharedCertificate(Enumerable.Range(100, 10), Synthetic.Year.AddDays(-30), names: 11);
+
+        var report = EvaluationRunner.Run(new EvaluationConfig { BootstrapIterations = 100 }, EvaluationMode.Historical, subjects, observations,
+            new FixedSignal(new HashSet<string>()), now: Synthetic.Now);
+
+        Assert.Equal(0, report.Sensitivity!.Excluded);
+        Assert.Equal(new SkippedCertificates(1, 0), report.Sensitivity.Skipped);
+        Assert.Contains("10'dan fazla ad=<5, ad sayısı bilinmiyor=<5", report.ToText(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -233,7 +284,7 @@ public sealed class AfterAndSensitivityTests
 
         Assert.Contains("aynı kümedekiler çıkarılmış: - (küçük hücre", text, StringComparison.Ordinal);
         Assert.Contains("Çıkarılan test pozitifi: <5", text, StringComparison.Ordinal);
-        Assert.Contains("Küme aralıklarıyla: " + EvaluationReport.NotApplied, text, StringComparison.Ordinal);
+        Assert.Contains("Hüküm (birincil, bülten aralığı): " + EvaluationReport.NotApplied, text, StringComparison.Ordinal);
         Assert.DoesNotContain("/97", text, StringComparison.Ordinal);
     }
 
@@ -247,13 +298,15 @@ public sealed class AfterAndSensitivityTests
         var known = Synthetic.DecisionOf(4);
         var observations = new List<Observation>
         {
-            new("t1", ObservationKinds.Certificate, known, known, "c-ortak"),
-            new("x1", ObservationKinds.Certificate, known, known, "c-ortak"),
-            new("x2", ObservationKinds.Certificate, Synthetic.DecisionOf(31), Synthetic.DecisionOf(31), "c-ortak"),
+            new("t1", ObservationKinds.Certificate, known, known, "c-ortak", 2),
+            new("x1", ObservationKinds.Certificate, known, known, "c-ortak", 2),
+            new("x2", ObservationKinds.Certificate, Synthetic.DecisionOf(31), Synthetic.DecisionOf(31), "c-ortak", 2),
         };
         NetworkProfile NoNetwork(Subject s) => new(s.Id, NetworkIndex.AsOf(s), null, [], []);
 
-        var tied = PositiveClusters.SameClusterAsTuning([tuning, early, late], observations, NoNetwork, new HashSet<string> { "t1" });
+        var positives = new List<Subject> { tuning, early, late };
+        var tied = PositiveClusters.SameClusterAsTuning(
+            positives, PositiveClusters.Edges(positives, observations, NoNetwork).Edges, new HashSet<string> { "t1" });
 
         Assert.Contains("x1", tied);
         Assert.DoesNotContain("x2", tied);

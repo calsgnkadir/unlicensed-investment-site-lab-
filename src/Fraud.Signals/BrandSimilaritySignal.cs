@@ -15,7 +15,7 @@ namespace Fraud.Signals;
 /// tire ve görsel benzer karakter burada dönüştürülmez, yoksa <c>0rnekbank</c> markanın kendisi sayılırdı).
 /// Neden: Bu ya kurumun kendisidir (G1'in kendi alan adları, KONTROL_GRUBU_YONTEMI.md 2.4 "kendi kendine eşleşme") ya da aynı markanın başka uzantısıdır (ör. resmi ülke uzantısı).
 /// Sonuç: G1'in kendi adlarında bu sinyalin yanlış alarmı tanım gereği 0'dır; G1 oranı bu sinyal için ölçüm değildir.
-/// Sinyalin sınavı pozitifler, G3 ve G4'tür. Bedeli: Markanın birebir adını başka uzantıda kullanan taklit kaçar.</item>
+/// Sinyalin sınavı pozitifler ve G4'tür (G3 yalnızca betimleyici, karar 2026-12-25). Bedeli: Markanın birebir adını başka uzantıda kullanan taklit kaçar.</item>
 /// <item>Bundan sonra etiket ve belirteç ikisi de <see cref="BrandList.Normalize"/>'dan geçmiş olarak karşılaştırılır.
 /// Etiket bir belirteci alt dize olarak içeriyorsa 1 (ör. <c>ornekbank-yatirim</c> ⊃ <c>ornekbank</c>).</item>
 /// <item>Düzenleme uzaklığı (Levenshtein) belirteç 5–7 karakterse en çok 1, 8 ve üstüyse en çok 2 ise 1

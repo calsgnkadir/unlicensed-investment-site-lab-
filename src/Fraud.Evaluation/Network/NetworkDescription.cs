@@ -48,10 +48,12 @@ public sealed record NetworkGroupRow(
 /// taban: İç içe paydalar (ör. "ASN'si bilinenler içinde CDN payı") her alt satırda üst satırın sayısını açık eder. Üst satırın
 /// tümleyeni küçükse (ör. 41 bankanın 40'ı çözülüyor) küçük hücre kuralı bütün alt satırları gizlemek zorunda kalırdı.</para>
 /// <para><b>Küçük hücre:</b> Kural ölçüm raporuyla aynıdır (<see cref="EvaluationReport.Format"/>): 5'ten küçük sayı ya da tümleyeni
-/// yazılmaz; 10'dan az birimde oran ve aralık verilmez. Aynı tabandaki satırlar bir dağılımın bütün hücreleri değildir; hiç
-/// yazılmayan bir "diğer" hücre (boş cevap, engel işareti, öteki hatalar, ASN'si bilinmeyen) her zaman vardır. Bu yüzden gizlenen
-/// bir hücre öteki satırlardan çıkarma yapılarak bulunamaz. Yalnızca port satırları iç içedir; orada üst satır küçük hücreyse alt
-/// satır yazılmaz.</para>
+/// yazılmaz; 10'dan az birimde oran ve aralık verilmez. Port satırları iç içedir; üst satır küçük hücreyse alt satır yazılmaz.</para>
+/// <para><b>Çıkarma:</b> NXDOMAIN, SERVFAIL, "yalnız CDN" ve "CDN dışında" birbirini dışlar. Taban da yazıldığı için okuyan, yazılan
+/// sayıları tabandan çıkarıp geriye kalanı (yazılmayan "diğer" ile gizlenen satırların toplamı) bulur. Bu kalan 5'ten küçükse
+/// <see cref="HiddenByRemainder"/> bir satır daha gizler. Ortak ASN'lerde aynı denetim ASN'in kendi üst satırına göre yapılır
+/// (<see cref="ListableAsns"/>). Birim, taban ve "InternetDB cevabı bilinen" sayıları kapsama sayısıdır (bizim toplama durumumuz,
+/// site özelliği değil); onların arasındaki fark bilerek gizlenmez. Bu kurallar tek rapor içindir, iki raporun farkını korumaz.</para>
 /// <para><b>Aralık:</b> Ölçüm raporundaki gibi küme ve (pozitifte) bülten düzeyinde bootstrap: Aynı operatörün ya da aynı toplu
 /// kararın siteleri birbirinden bağımsız değildir.</para>
 /// <para><b>ASN:</b> Numara yalnızca pozitiflerde ve en az 5 pozitifte (tümleyeni de en az 5) ortak olduğunda yazılır. Kontrol
@@ -158,14 +160,12 @@ public static class NetworkDescription
         var shared = new List<(long Asn, RateResult Share)>();
         if (isPositive && !belowMinimum)
         {
-            foreach (var asn in dnsKnown.SelectMany(s => P(s).Ips.Where(AsnKnown).SelectMany(ip => ip.Asns)).Distinct().Order())
-            {
-                var share = Rate(s => P(s).Ips.Any(ip => AsnKnown(ip) && ip.Asns.Contains(asn)), "asn-" + asn.ToString(CultureInfo.InvariantCulture));
-                if (!EvaluationReport.IsSmallCell(share))
-                {
-                    shared.Add((asn, share));
-                }
-            }
+            // Üst satırlar: "CDN dışında" ve "yalnız CDN". Her birimin yalnızca o satırı ilgilendiren ASN'leri.
+            var outside = dnsKnown.Where(s => P(s).Ips.Any(OutsideCdn)).Select(s => AsnSet(P(s).Ips.Where(OutsideCdn))).ToList();
+            var onlyCdn = dnsKnown.Where(s => P(s).Ips.Any(AsnKnown) && !P(s).Ips.Any(OutsideCdn)).Select(s => AsnSet(P(s).Ips.Where(AsnKnown))).ToList();
+            var units = dnsKnown.Select(s => AsnSet(P(s).Ips.Where(AsnKnown))).ToList();
+            shared.AddRange(ListableAsns(units, [outside, onlyCdn])
+                .Select(asn => (asn, Rate(s => P(s).Ips.Any(ip => AsnKnown(ip) && ip.Asns.Contains(asn)), "asn-" + asn.ToString(CultureInfo.InvariantCulture)))));
         }
 
         return new NetworkGroupRow(
@@ -179,10 +179,85 @@ public static class NetworkDescription
             Rate(s => P(s).Ips.Any(OutsideCdn), "outside-cdn"),
             Concentrate([.. dnsKnown.Select(s => AsnKeys(P(s).Ips.Where(AsnKnown)))]),
             Concentrate([.. dnsKnown.Select(s => AsnKeys(P(s).Ips.Where(OutsideCdn)))]),
-            [.. shared.OrderByDescending(x => x.Share.Hits).ThenBy(x => x.Asn)],
+            shared,
             portsAnswered.Count,
             RateOf(portsAnswered, s => P(s).Ips.Any(ip => OutsideCdn(ip) && ip.PortsListed == true), config, key + "|ports-listed"),
             RateOf(listed, s => P(s).Ips.Any(ip => OutsideCdn(ip) && BeyondWeb(ip)), config, key + "|ports-beyond-web"));
+    }
+
+    private static HashSet<long> AsnSet(IEnumerable<IpView> ips) => [.. ips.SelectMany(ip => ip.Asns)];
+
+    /// <summary>
+    /// Yazılabilecek ASN'ler, en çok birimi olan önce. Üç koşul:
+    /// <list type="number">
+    /// <item>Tabandaki sayısı ve tümleyeni en az 5.</item>
+    /// <item>Geçtiği her üst satırda (CDN dışında, yalnız CDN) sayısı ve tümleyeni en az 5. Örnek: CDN dışında 12 birim varken
+    /// "AS… 10" yazılsaydı kalan 2 birimin yalnızca başka ağlarda olduğu görülürdü.</item>
+    /// <item>Bir üst satırda, yazılan ASN'lerin hiçbirinde olmayan birim sayısı 5'ten küçük olmamalı (ör. 20 birimde 10 + 8
+    /// yazılırsa 2 kalır). Küçükse o üst satırdaki en küçük ASN listeden çıkar. 0 da küçüktür: ASN'lerin toplamı, tümleyeni
+    /// küçük diye gizlenen bir üst satırı geri verirdi.</item>
+    /// </list>
+    /// </summary>
+    /// <param name="units">Tabandaki her birimin ASN'leri.</param>
+    /// <param name="parents">Üst satırlar; her biri kendi birimlerinin ASN'leri.</param>
+    public static IReadOnlyList<long> ListableAsns(IReadOnlyList<HashSet<long>> units, IReadOnlyList<IReadOnlyList<HashSet<long>>> parents)
+    {
+        ArgumentNullException.ThrowIfNull(units);
+        ArgumentNullException.ThrowIfNull(parents);
+        static bool Small(IReadOnlyList<HashSet<long>> of, long asn) =>
+            EvaluationReport.IsSmallCell(new RateResult(of.Count(u => u.Contains(asn)), of.Count, null, null, null));
+
+        var listed = units.SelectMany(u => u).Distinct()
+            .Where(asn => !Small(units, asn) && parents.All(p => !p.Any(u => u.Contains(asn)) || !Small(p, asn)))
+            .OrderByDescending(asn => units.Count(u => u.Contains(asn))).ThenBy(asn => asn)
+            .ToList();
+
+        // Her turda bir ASN çıkar, bu yüzden döngü biter.
+        while (parents.FirstOrDefault(p => p.Any(u => u.Overlaps(listed)) && p.Count(u => !u.Overlaps(listed)) < EvaluationReport.SmallCellLimit) is { } parent)
+        {
+            listed.Remove(listed.Last(asn => parent.Any(u => u.Contains(asn))));
+        }
+
+        return listed;
+    }
+
+    /// <summary>Birbirini dışlayan dört satır. Sıra, gizlenme sırasıdır.</summary>
+    private enum Cell
+    {
+        ServerFailure,
+        NxDomain,
+        OnlyCdn,
+        OutsideCdn,
+    }
+
+    /// <summary>
+    /// Tek başına yazılabilir olduğu halde gizlenmesi gereken satırlar. Kalan = taban − açık yazılan satırlar. Kalan 5'ten küçükse
+    /// (0 dahil: gizlenen bir satırın 0 olduğu da anlaşılırdı) bir satır daha gizlenir.
+    /// </summary>
+    /// <remarks>
+    /// Kalan 10'a ulaşana kadar sürer. Neden 5 değil: Gizlenen satır en az 5'tir; yeni kalan 6 olsaydı "5 + 1" diye neredeyse
+    /// çözülürdü. Sıra sonuca göre değil sabittir: Altında başka satır olmayan SERVFAIL ve NXDOMAIN önce gizlenir.
+    /// </remarks>
+    private static HashSet<Cell> HiddenByRemainder(NetworkGroupRow r)
+    {
+        var printed = new List<(Cell Cell, RateResult Rate)>
+        {
+            (Cell.ServerFailure, r.ServerFailure), (Cell.NxDomain, r.NxDomain), (Cell.OnlyCdn, r.OnlyCdn), (Cell.OutsideCdn, r.OutsideCdn),
+        }.Where(x => !EvaluationReport.IsSmallCell(x.Rate)).ToList();
+        var hidden = new HashSet<Cell>();
+        var remainder = r.DnsKnown - printed.Sum(x => x.Rate.Hits);
+        if (remainder >= EvaluationReport.SmallCellLimit)
+        {
+            return hidden;
+        }
+
+        foreach (var (cell, rate) in printed.TakeWhile(_ => remainder < 2 * EvaluationReport.SmallCellLimit))
+        {
+            hidden.Add(cell);
+            remainder += rate.Hits;
+        }
+
+        return hidden;
     }
 
     private static List<string> AsnKeys(IEnumerable<IpView> ips) =>
@@ -234,17 +309,19 @@ public static class NetworkDescription
                 continue;
             }
 
-            Line(sb, 1, "NXDOMAIN", r.NxDomain, Limits.Outcome);
-            Line(sb, 1, "SERVFAIL", r.ServerFailure, Limits.Outcome);
+            var hidden = HiddenByRemainder(r);
+            Line(sb, 1, "NXDOMAIN", r.NxDomain, Limits.Outcome, hidden.Contains(Cell.NxDomain));
+            Line(sb, 1, "SERVFAIL", r.ServerFailure, Limits.Outcome, hidden.Contains(Cell.ServerFailure));
             Line(sb, 1, "NS sağlayıcısı bilinen", r.NsKnown, Limits.Ns);
             // Yoğunlaşma yüzdeleri paydayı ele verebilir (ör. %54,5 = 6/11). Bu yüzden yalnızca paydası basılabilen satırlarda yazılır.
             ConcentrationLine(sb, 2, "NS sağlayıcı yoğunlaşması", r.Ns, !EvaluationReport.IsSmallCell(r.NsKnown), minCountForRates, Limits.Ns);
-            Line(sb, 1, "Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri)", r.OnlyCdn, cdnLimit);
-            Line(sb, 1, "En az bir IP'si CDN/bulut dışında", r.OutsideCdn, cdnLimit);
+            Line(sb, 1, "Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri)", r.OnlyCdn, cdnLimit, hidden.Contains(Cell.OnlyCdn));
+            Line(sb, 1, "En az bir IP'si CDN/bulut dışında", r.OutsideCdn, cdnLimit, hidden.Contains(Cell.OutsideCdn));
             // ASN'si bilinen birim = "yalnız CDN" + "CDN dışında". Biri gizliyken bu payda öbürünü geri verirdi.
-            var cdnOk = !EvaluationReport.IsSmallCell(r.OnlyCdn) && !EvaluationReport.IsSmallCell(r.OutsideCdn);
+            var outsideOk = !EvaluationReport.IsSmallCell(r.OutsideCdn) && !hidden.Contains(Cell.OutsideCdn);
+            var cdnOk = outsideOk && !EvaluationReport.IsSmallCell(r.OnlyCdn) && !hidden.Contains(Cell.OnlyCdn);
             ConcentrationLine(sb, 1, "ASN yoğunlaşması (bütün IP'ler)", r.Asn, cdnOk, minCountForRates, concentrationLimit);
-            ConcentrationLine(sb, 1, "ASN yoğunlaşması (yalnız CDN/bulut dışı IP'ler)", r.AsnOutsideCdn, !EvaluationReport.IsSmallCell(r.OutsideCdn), minCountForRates, concentrationLimit);
+            ConcentrationLine(sb, 1, "ASN yoğunlaşması (yalnız CDN/bulut dışı IP'ler)", r.AsnOutsideCdn, outsideOk, minCountForRates, concentrationLimit);
             if (r.IsPositive)
             {
                 sb.Append("  Ortak ASN (en az 5 pozitif ve tümleyeni en az 5): ")
@@ -255,7 +332,6 @@ public static class NetworkDescription
             }
 
             // Port satırları iç içe: Üst satır küçük hücreyse alt satırın paydası onu açık ederdi, yazılmaz.
-            var outsideOk = !EvaluationReport.IsSmallCell(r.OutsideCdn);
             sb.Append("    InternetDB cevabı bilinen (CDN/bulut dışı IP'si olanlardan): ")
                 .Append(outsideOk ? EvaluationReport.Cell(r.PortsAnswered) : "- (üst satır küçük hücre: yazılmadı)")
                 .Append(" | sınır: ").AppendLine(portsLimit);
@@ -267,16 +343,20 @@ public static class NetworkDescription
     }
 
     /// <summary>Bir oran satırı. <paramref name="rate"/> boşsa üst satır küçük hücredir: "-" yazılır, sayı yazılmaz.</summary>
-    private static void Line(StringBuilder sb, int depth, string label, RateResult? rate, string limit) =>
+    /// <param name="hiddenByRemainder">Satırın kendisi küçük değil, ama yazılsaydı kalan küçük hücre çıkarmayla bulunurdu.</param>
+    private static void Line(StringBuilder sb, int depth, string label, RateResult? rate, string limit, bool hiddenByRemainder = false) =>
         sb.Append(new string(' ', depth * 2)).Append(label).Append(": ")
-            .Append(rate is null ? "- (üst satır küçük hücre: yazılmadı)" : EvaluationReport.Format(rate))
+            .Append(hiddenByRemainder ? "- (yazılmadı: öteki satırlarla birlikte küçük bir hücreyi ele verirdi)"
+                : rate is null ? "- (üst satır küçük hücre: yazılmadı)"
+                : EvaluationReport.Format(rate))
             .Append(" | sınır: ").AppendLine(limit);
 
     /// <summary>
     /// Yoğunlaşma satırı. Birim sayısı yazılmaz; ama yüzde, küçük sayılarda paydayı ele verebilir. Bu yüzden
     /// <paramref name="parentOk"/> yanlışsa (paydanın satırı küçük hücre) hiçbir şey yazılmaz. Pay ve HHI ancak en az 5 farklı ağ ve en az <paramref name="minCount"/> birim
     /// varsa yazılır: 2–4 ağda HHI ve en büyük pay, ağ başına sayıyı geri hesaplatabilirdi. En büyük k ağın birim cinsinden
-    /// karşılığı ya da tümleyeni 5'ten küçükse o pay da yazılmaz.
+    /// karşılığı ya da tümleyeni 5'ten küçükse o pay da HHI da yazılmaz: HHI üç haneyle, birim ve ağ sayısı bilinirken çoğu kez
+    /// dağılımı tek çözümle geri verir (THREAT_MODEL D2).
     /// </summary>
     private static void ConcentrationLine(StringBuilder sb, int depth, string label, Concentration? c, bool parentOk, int minCount, string limit)
     {
@@ -299,7 +379,7 @@ public static class NetworkDescription
             sb.Append("farklı ağ=").Append(EvaluationReport.Cell(c.Distinct))
                 .Append(", en büyük ").Append(TopK.ToString(CultureInfo.InvariantCulture)).Append(" ağın payı=")
                 .Append(topHidden ? "- (küçük hücre)" : Percent(c.TopShare))
-                .Append(", HHI=").Append(c.Hhi.ToString("0.000", CultureInfo.InvariantCulture));
+                .Append(", HHI=").Append(topHidden ? "- (küçük hücre)" : c.Hhi.ToString("0.000", CultureInfo.InvariantCulture));
         }
 
         sb.Append(" | sınır: ").AppendLine(limit);

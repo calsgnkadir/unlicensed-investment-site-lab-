@@ -82,6 +82,34 @@ public sealed class OfficialActionCsvParserTests
         Assert.Contains("kaynak_url", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>THREAT_MODEL B3: Onay sütunu silinmiş ya da adı bozulmuş aday dosyası Aşama 0 dosyası sanılmaz, bütünüyle reddedilir.</summary>
+    [Theory]
+    [InlineData("tur", "engel")]
+    [InlineData("listede_gecen", "ornek.example")]
+    [InlineData("inceleme", "")]
+    [InlineData("onayy,tur", "evet,engel")]
+    public void A_candidate_file_without_the_approval_column_is_rejected(string column, string value)
+    {
+        var ex = Assert.Throws<InvalidDataException>(() => Parse($"""
+            {Header},{column}
+            ornek.example,2026/1,2026-01-08,kripto,,,,https://spk.gov.tr/b/1,{value}
+            """));
+
+        Assert.Contains("onay", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_approved_row_with_an_empty_kind_is_rejected()
+    {
+        var result = Parse($"""
+            {Header},onay,tur
+            ornek.example,2026/1,2026-01-08,kripto,,,,https://spk.gov.tr/b/1,evet,
+            """);
+
+        Assert.Empty(result.Rows);
+        Assert.Equal((RowRejectionReason.MissingKind, "2026/1"), (result.Rejections.Single().Reason, result.Rejections.Single().BulletinNumber));
+    }
+
     [Fact]
     public void Empty_file_is_an_error()
     {

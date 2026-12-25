@@ -305,3 +305,15 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 2. **Ortak sertifika kenarı yalnızca en çok 10 adlı sertifikayla kurulur.** Sertifikada 10'dan fazla ad varsa o sertifika iki siteyi bağlamaz. **Neden:** Barındırma firmalarının çok adlı paylaşımlı sertifikaları ilgisiz siteleri aynı kümeye koyar. 10 sayısı bir ölçümden değil, sağduyudan gelir; bu bir sınırdır ve raporda yazar.
 3. **Sızıntı ölçütünde birincil aralık bülten düzeyindeki bootstrap aralığıdır.** Küme düzeyindeki aralık yalnızca bilgi olarak basılır. **Neden:** Birincil aralık projenin her yerinde bülten düzeyindedir. İki aralıktan sonuca göre birini seçme yolu kapanır.
 4. **G3 yalnızca betimleyicidir.** Yanlış alarm oranı hesaplanmaz; ham sayılar ve grubun neden küçük kaldığı yazılır. Ana yanlış alarm ölçüsü G4'ten gelir. **Neden:** İlk üç haftada (W47–W49) toplam 5 ad seçilebildi. Bu sayıyla verilen oran yanıltıcı olur.
+
+## 2026-12-26: Ağ betimlemesi raporu yalnızca bir kez yayımlanır
+
+**Karar:** `net-describe` çıktısı repoya, panele ya da rapora yalnızca bir kez, kurallar donduktan sonraki sürümüyle girer. Ara çıktılar `data/private/` altında kalır. Yeni veriyle ikinci bir sürüm yayımlanırsa, en az 5 yeni birim eklenmemiş grubun sayıları güncellenmez.
+
+**Neden:** Küçük hücre kuralı tek bir raporu korur, iki raporun farkını korumaz. Araya tek siteli bir bülten girerse iki sayının farkı o sitenin durumunu gösterir. Güvenlik denetiminde bulundu (THREAT_MODEL); gerçek bir sızıntı görülmedi, henüz hiçbir rapor yayımlanmadı.
+
+## 2026-12-26: Not: 10 ad sınırı gerçek SAN sayısını görmüyor
+
+2026-12-25 karar 2 koda geçirilirken bir sınır bulundu. crt.sh sorgusu alan adına göre yapıldığı için kayıtta yalnızca o alan adına uyan adlar var. Elimizdeki sayı gerçek ad sayısının **alt sınırıdır**. 10'dan fazla ad kesin olarak "çok adlı" demektir, 10 ya da altı "az adlı" olduğunu göstermez. 100 adlı bir barındırma sertifikası bizde 2-4 adlı görünüp yine kenar kurabilir. Yani kural, hedeflediği durumun büyük bölümünü kaçırabilir. Bu sınır kodda ve raporda yazıyor. Kural bu kayıtta değişmedi.
+
+**Açık soru (Kadircan'a sorulacak, sonuç görülmeden):** En az iki pozitifte ortak olan sertifikaların bütün ad listesi crt.sh'ten ayrıca çekilsin mi, yoksa sınır yalnızca raporda mı yazsın?

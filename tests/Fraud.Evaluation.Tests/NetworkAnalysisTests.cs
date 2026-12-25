@@ -24,7 +24,8 @@ public sealed class NetworkAnalysisTests
 
     private static Observation Name(string id, string name) => new(id, ObservationKinds.Name, DateTimeOffset.MinValue, DateTimeOffset.MinValue, name);
 
-    private static Observation Certificate(string id, string issuance, DateTimeOffset knownAt) => new(id, ObservationKinds.Certificate, knownAt, knownAt, issuance);
+    private static Observation Certificate(string id, string issuance, DateTimeOffset knownAt, int? names = 2) =>
+        new(id, ObservationKinds.Certificate, knownAt, knownAt, issuance, names);
 
     private static DnsFact A(string id, DateTimeOffset at, params string[] ips) =>
         new(id, at, "A", DnsOutcome.Success, DnsErrorKind.None, false, ips, []);
@@ -89,7 +90,7 @@ public sealed class NetworkAnalysisTests
             [A("p1", day, "192.0.2.1"), A("p2", day, "192.0.2.2")],
             [Asn("192.0.2.1", day, 16509, true), Asn("192.0.2.2", day, 16509, true)]);
 
-        var edges = PositiveClusters.Edges([Positive("p1"), Positive("p2")], [], index.ProfileOf);
+        var edges = PositiveClusters.Edges([Positive("p1"), Positive("p2")], [], index.ProfileOf).Edges;
 
         Assert.All(edges, e => Assert.True(e.ViaCdnOrCloud));
         var clusters = ClusterBuilder.Build(["p1", "p2"], edges);
@@ -120,14 +121,67 @@ public sealed class NetworkAnalysisTests
         Assert.Equal(1, result.MovedIfUsedInSplit);
     }
 
+    /// <summary>DECISIONS 2026-12-25, karar 2: tam 10 ad kenar kurar, 11 ad kurmaz; sayı bilinmiyorsa kenar yok. İki neden ayrı sayılır.</summary>
+    [Theory]
+    [InlineData(10, 1, 0, 0)]
+    [InlineData(11, 0, 1, 0)]
+    [InlineData(null, 0, 0, 1)]
+    public void Shared_certificate_links_only_up_to_ten_known_names(int? names, int edges, int overLimit, int unknown)
+    {
+        var known = Decision.AddDays(-10);
+        var positives = new List<Subject> { Positive("p1"), Positive("p2"), Positive("p3") };
+        // Tek pozitifte görülen sertifika (c-tek) hiçbir sayıya girmez: zaten kenar kuramazdı.
+        var observations = new List<Observation>
+        {
+            Certificate("p1", "c-ortak", known, names), Certificate("p2", "c-ortak", known, names), Certificate("p3", "c-tek", known, names),
+        };
+
+        var result = PositiveClusters.Edges(positives, observations, Index([]).ProfileOf);
+
+        Assert.Equal(edges, result.Edges.Count);
+        Assert.Equal(new SkippedCertificates(overLimit, unknown), result.Skipped);
+        Assert.Equal(edges == 1 ? 2 : 3, PositiveClusters.Analyze(positives, observations, Index([]).ProfileOf, new EvaluationConfig()).Sizes.Count);
+    }
+
+    [Fact]
+    public void Largest_known_name_count_of_a_certificate_wins_regardless_of_order()
+    {
+        // Her sayı alt sınırdır: bir gözlem 11 diyorsa sertifika en az 11 adlıdır.
+        var known = Decision.AddDays(-10);
+        int?[][] orders = [[11, 2, null], [null, 2, 11], [2, 11, null]];
+        foreach (var counts in orders)
+        {
+            var observations = counts.Select((n, i) => Certificate("p" + (i + 1), "c-ortak", known, n)).ToList();
+
+            var result = PositiveClusters.Edges([Positive("p1"), Positive("p2"), Positive("p3")], observations, Index([]).ProfileOf);
+
+            Assert.Empty(result.Edges);
+            Assert.Equal(new SkippedCertificates(1, 0), result.Skipped);
+        }
+    }
+
+    [Fact]
+    public void Skipped_certificate_counts_are_printed_separately_with_the_small_cell_rule()
+    {
+        var known = Decision.AddDays(-10);
+        var observations = Enumerable.Range(0, 6).SelectMany(i => new[] { Certificate("p1", "c-cok" + i, known, 11), Certificate("p2", "c-cok" + i, known, 11) })
+            .Concat([Certificate("p1", "c-bilinmiyor", known, null), Certificate("p2", "c-bilinmiyor", known, null)]).ToList();
+
+        var text = PositiveClusters.ToText(
+            PositiveClusters.Analyze([Positive("p1"), Positive("p2")], observations, Index([]).ProfileOf, new EvaluationConfig()), 10);
+
+        Assert.Contains("10'dan fazla ad=6, ad sayısı bilinmiyor=<5", text, StringComparison.Ordinal);
+        Assert.Contains("ad sayısı alt sınırdır", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Edges_are_deterministic_regardless_of_input_order()
     {
         var positives = new List<Subject> { Positive("p3"), Positive("p1"), Positive("p2") };
         var observations = new List<Observation> { Name("p1", "kripto1.example"), Name("p2", "kripto2.example"), Name("p3", "kripto3.example") };
 
-        var a = PositiveClusters.Edges(positives, observations, Index([]).ProfileOf);
-        var b = PositiveClusters.Edges([.. positives.AsEnumerable().Reverse()], [.. observations.AsEnumerable().Reverse()], Index([]).ProfileOf);
+        var a = PositiveClusters.Edges(positives, observations, Index([]).ProfileOf).Edges;
+        var b = PositiveClusters.Edges([.. positives.AsEnumerable().Reverse()], [.. observations.AsEnumerable().Reverse()], Index([]).ProfileOf).Edges;
 
         Assert.Equal(a, b);
     }
@@ -163,7 +217,7 @@ public sealed class NetworkAnalysisTests
             Certificate("p2", "c-sonra", Decision.AddDays(3)),
         };
 
-        Assert.Empty(PositiveClusters.Edges(positives, observations, Index([]).ProfileOf));
+        Assert.Empty(PositiveClusters.Edges(positives, observations, Index([]).ProfileOf).Edges);
     }
 
     [Fact]
@@ -222,22 +276,23 @@ public sealed class NetworkAnalysisTests
     public void Asn_is_listed_only_for_positives_and_only_when_count_and_complement_are_at_least_five()
     {
         var day = Decision.AddDays(-3);
-        // 20 pozitif: 12'si AS64500 (tümleyen 8: yazılır), 8'i AS64501 (tümleyen 12: yazılır).
+        // 25 pozitif: 12'si AS64500 (tümleyen 13: yazılır), 8'i AS64501 (tümleyen 17: yazılır), 5'i beş ayrı ağda (yazılmaz).
         // 20 kontrol: hepsi AS64502. Kontrol grubunun ASN'i hiçbir koşulda yazılmaz.
-        var positives = Enumerable.Range(1, 20).Select(i => Positive("p" + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture))).ToList();
+        var positives = Enumerable.Range(1, 25).Select(i => Positive("p" + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture))).ToList();
         var controls = Enumerable.Range(1, 20).Select(i => Control("k" + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture), Decision)).ToList();
-        var dns = positives.Select((p, i) => A(p.Id, day, i < 12 ? "198.51.100.1" : "198.51.100.2"))
+        var dns = positives.Select((p, i) => A(p.Id, day, "198.51.100." + (i < 12 ? 1 : i < 20 ? 2 : i)))
             .Concat(controls.Select(k => A(k.Id, day, "203.0.113.1")));
         var index = Index(dns,
         [
             Asn("198.51.100.1", day, 64500, false), Asn("198.51.100.2", day, 64501, false), Asn("203.0.113.1", day, 64502, false),
+            .. Enumerable.Range(20, 5).Select(i => Asn("198.51.100." + i, day, 64600 + i, false)),
         ]);
 
         var rows = NetworkDescription.Compute([.. positives, .. controls], index.ProfileOf, new EvaluationConfig { BootstrapIterations = 50 });
         var text = NetworkDescription.ToText(rows, 10);
 
-        Assert.Contains("AS64500 12/20", text, StringComparison.Ordinal);
-        Assert.Contains("AS64501 8/20", text, StringComparison.Ordinal);
+        Assert.Contains("AS64500 12/25", text, StringComparison.Ordinal);
+        Assert.Contains("AS64501 8/25", text, StringComparison.Ordinal);
         Assert.DoesNotContain("AS64502", text, StringComparison.Ordinal);
         Assert.Empty(rows.Single(r => !r.IsPositive).SharedAsns);
     }

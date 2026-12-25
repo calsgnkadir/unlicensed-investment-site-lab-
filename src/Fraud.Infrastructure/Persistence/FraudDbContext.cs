@@ -122,8 +122,8 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             e.Property(x => x.Number).HasColumnName("number").HasMaxLength(16);
             e.Property(x => x.Year).HasColumnName("year").IsRequired();
             e.Property(x => x.Sequence).HasColumnName("sequence").IsRequired();
-            e.Property(x => x.Url).HasColumnName("url").HasMaxLength(512).IsRequired();
-            e.Property(x => x.DownloadedUrl).HasColumnName("downloaded_url").HasMaxLength(512);
+            e.Property(x => x.Url).HasColumnName("url").HasMaxLength(SpkBulletin.MaxUrlLength).IsRequired();
+            e.Property(x => x.DownloadedUrl).HasColumnName("downloaded_url").HasMaxLength(SpkBulletin.MaxUrlLength);
             e.Property(x => x.ListingDate).HasColumnName("listing_date");
             e.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at").IsRequired();
             e.Property(x => x.LastListedAt).HasColumnName("last_listed_at").IsRequired();
@@ -133,7 +133,7 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             e.Property(x => x.FetchedAt).HasColumnName("fetched_at");
             e.Property(x => x.Sha256).HasColumnName("sha256").HasMaxLength(64);
             e.Property(x => x.ByteCount).HasColumnName("byte_count");
-            e.Property(x => x.ETag).HasColumnName("etag").HasMaxLength(256);
+            e.Property(x => x.ETag).HasColumnName("etag").HasMaxLength(SpkBulletin.MaxETagLength);
             e.Property(x => x.LastModified).HasColumnName("last_modified");
             e.Property(x => x.HeaderNumber).HasColumnName("header_number").HasMaxLength(16);
             e.Property(x => x.HeaderDate).HasColumnName("header_date");
@@ -143,10 +143,12 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             e.Property(x => x.ReviewReasons).HasColumnName("review_reasons").HasConversion<int>().IsRequired();
             e.Property(x => x.ExtractedSha256).HasColumnName("extracted_sha256").HasMaxLength(64);
             e.Property(x => x.ExtractedAt).HasColumnName("extracted_at");
+            e.Property(x => x.ExtractionAttemptSha256).HasColumnName("extraction_attempt_sha256").HasMaxLength(64);
             e.Property(x => x.CandidateFileSha256).HasColumnName("candidate_file_sha256").HasMaxLength(64);
             e.Property(x => x.ContentChangedAt).HasColumnName("content_changed_at");
             e.Ignore(x => x.NeedsDownload);
             e.Ignore(x => x.NeedsExtraction);
+            e.Ignore(x => x.HasInterruptedExtraction);
 
             e.HasIndex(x => new { x.Year, x.Sequence }).IsUnique().HasDatabaseName("ux_spk_bulletins_year_sequence");
         });

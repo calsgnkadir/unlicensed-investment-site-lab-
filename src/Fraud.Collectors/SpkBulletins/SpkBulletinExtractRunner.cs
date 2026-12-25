@@ -14,7 +14,8 @@ public sealed record SpkExtractSummary(
     int MissingFile,
     int BlockRows,
     int OtherRows,
-    int EditedFilesKept)
+    int EditedFilesKept,
+    int Interrupted = 0)
 {
     public bool IsClean => MissingFile == 0;
 }
@@ -27,6 +28,8 @@ public sealed record SpkExtractSummary(
 /// <remarks>
 /// Tekrar çalıştırma: Yalnızca içeriği (SHA-256) henüz okunmamış PDF'ler işlenir. Aday dosyası elle düzenlendiyse
 /// (özeti toplayıcının yazdığından farklıysa) üstüne yazılmaz; yeni sonuç <c>.yeni.csv</c> dosyasına gider.
+/// <para>Çökme: Her deneme okumadan önce kaydedilir. Düşmanca bir PDF süreci düşürürse (ör. bellek sınırı) sonraki çalıştırma
+/// o bülteni "inceleme gerekli" yapıp geçer; arkasındaki bültenler okunur (THREAT_MODEL B1).</para>
 /// </remarks>
 public sealed class SpkBulletinExtractRunner(
     FraudDbContext db,
@@ -43,7 +46,7 @@ public sealed class SpkBulletinExtractRunner(
             .OrderBy(b => b.Year).ThenBy(b => b.Sequence)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        int processed = 0, noBlock = 0, withCandidates = 0, review = 0, unreadable = 0, missing = 0, blockRows = 0, otherRows = 0, kept = 0;
+        int processed = 0, noBlock = 0, withCandidates = 0, review = 0, unreadable = 0, missing = 0, blockRows = 0, otherRows = 0, kept = 0, interrupted = 0;
         foreach (var bulletin in todo)
         {
             var pdfPath = paths.Pdf(bulletin);
@@ -62,10 +65,18 @@ public sealed class SpkBulletinExtractRunner(
                 continue;
             }
 
-            var text = await reader.ReadAsync(bytes, cancellationToken).ConfigureAwait(false);
-            var extraction = text.Error == PdfReadError.None
-                ? extractor.Extract(text.Pages)
-                : new BulletinExtraction(null, [], SpkReviewReasons.PdfUnreadable, 0, 0);
+            PdfTextResult? text = null;
+            BulletinExtraction extraction;
+            if (bulletin.HasInterruptedExtraction)
+            {
+                // Önceki süreç bu dosyada durdu. Yeniden denersek yine durabiliriz: Dosya açılmaz, insana bırakılır.
+                extraction = new BulletinExtraction(null, [], SpkReviewReasons.ExtractionInterrupted, 0, 0);
+                interrupted++;
+            }
+            else
+            {
+                (text, extraction) = await ReadBulletinAsync(bulletin, bytes, cancellationToken).ConfigureAwait(false);
+            }
 
             // PDF'deki numara dosya adındaki numarayla aynı olmalı. Değilse ikisi de yazılır, insan karar verir.
             if (extraction.Header is { } h && (h.Year != bulletin.Year || h.Sequence != bulletin.Sequence))
@@ -84,12 +95,12 @@ public sealed class SpkBulletinExtractRunner(
                 }
             }
 
-            bulletin.RecordExtraction(extraction.Header?.Number, extraction.Header?.Date, text.PageCount, extraction.BlockCount,
+            bulletin.RecordExtraction(extraction.Header?.Number, extraction.Header?.Date, text?.PageCount, extraction.BlockCount,
                 extraction.Reasons, extraction.BlockCount > 0, fileSha, time.GetUtcNow());
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
             processed++;
-            unreadable += text.Error == PdfReadError.None ? 0 : 1;
+            unreadable += text is { Error: not PdfReadError.None } ? 1 : 0;
             blockRows += extraction.BlockCount;
             otherRows += extraction.Candidates.Count - extraction.BlockCount;
             switch (bulletin.Status)
@@ -100,7 +111,28 @@ public sealed class SpkBulletinExtractRunner(
             }
         }
 
-        return new SpkExtractSummary(processed, noBlock, withCandidates, review, unreadable, missing, blockRows, otherRows, kept);
+        return new SpkExtractSummary(processed, noBlock, withCandidates, review, unreadable, missing, blockRows, otherRows, kept, interrupted);
+    }
+
+    /// <summary>Denemeyi kaydeder, sonra PDF'yi okur. Süreç okuma sırasında ölürse kayıt veritabanında kalır.</summary>
+    private async Task<(PdfTextResult Text, BulletinExtraction Extraction)> ReadBulletinAsync(SpkBulletin bulletin, byte[] bytes, CancellationToken ct)
+    {
+        bulletin.BeginExtraction();
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var text = await reader.ReadAsync(bytes, ct).ConfigureAwait(false);
+            return (text, text.Error == PdfReadError.None
+                ? extractor.Extract(text.Pages)
+                : new BulletinExtraction(null, [], SpkReviewReasons.PdfUnreadable, 0, 0));
+        }
+        catch (OperationCanceledException)
+        {
+            // Kullanıcı durdurdu: Bu bir çökme değil. Belirteç zaten iptal edildiği için kayıt belirteçsiz yazılır.
+            bulletin.CancelExtraction();
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>

@@ -22,7 +22,8 @@ public sealed record SpkFetchSummary(
     int Failed,
     int SequenceGaps,
     bool StoppedEarly,
-    string? Problem)
+    string? Problem,
+    int OverlongLinks = 0)
 {
     public bool IsClean => Problem is null && Failed == 0 && !StoppedEarly;
 }
@@ -77,6 +78,7 @@ public sealed class SpkBulletinFetchRunner(
         // 1) Liste sayfaları.
         var listed = new Dictionary<int, ListedBulletin>();
         var pages = 0;
+        var overlong = 0;
         for (var page = 1; page <= (scanAll ? options.MaxListPages : 1); page++)
         {
             var url = options.ListUrl(year, page);
@@ -99,6 +101,15 @@ public sealed class SpkBulletinFetchRunner(
             }
 
             var parsed = SpkListingParser.Parse(DecodeHtml(result), url, year, SpkBulletinOptions.AllowedHosts);
+            overlong += parsed.OverlongLinks;
+            if (parsed.LimitExceeded)
+            {
+                // Süre ya da bağlantı sınırı: Sayfa okunamadı. Eksik bir listeyle devam edilmez.
+                await LogAsync(started, result.HttpStatus, attempts, CollectionOutcome.Error, CollectionErrorKind.InvalidResponse, 0, 0, cancellationToken)
+                    .ConfigureAwait(false);
+                return Empty() with { ListPages = pages, StoppedEarly = true, Problem = "Liste sayfası " + page + " okuma sınırını aştı (süre ya da bağlantı sayısı)." };
+            }
+
             var fresh = parsed.Bulletins.Where(b => listed.TryAdd(b.Sequence, b)).ToList();
             if (parsed.Bulletins.Count == 0)
             {
@@ -107,7 +118,7 @@ public sealed class SpkBulletinFetchRunner(
                     // Hiç bağlantı yok: Sayfa yapısı değişmiş olabilir. Sessizce "yeni bülten yok" denmez.
                     await LogAsync(started, result.HttpStatus, attempts, CollectionOutcome.Error, CollectionErrorKind.InvalidResponse, 0, 0, cancellationToken)
                         .ConfigureAwait(false);
-                    return Empty() with { ListPages = pages, StoppedEarly = true, Problem = "Liste sayfasında bülten bağlantısı yok (sayfa yapısı değişmiş olabilir)." };
+                    return Empty() with { ListPages = pages, StoppedEarly = true, OverlongLinks = overlong, Problem = "Liste sayfasında bülten bağlantısı yok (sayfa yapısı değişmiş olabilir)." };
                 }
 
                 await LogAsync(started, result.HttpStatus, attempts, CollectionOutcome.Empty, CollectionErrorKind.None, 0, 0, cancellationToken).ConfigureAwait(false);
@@ -184,7 +195,7 @@ public sealed class SpkBulletinFetchRunner(
                 if (PoliteHttpStop(kind))
                 {
                     // Sunucu bizi yavaşlattı ya da hata veriyor: Kalan bültenler ertesi güne kalır.
-                    return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: true);
+                    return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: true) with { OverlongLinks = overlong };
                 }
 
                 continue;
@@ -204,7 +215,7 @@ public sealed class SpkBulletinFetchRunner(
                 previousSha == sha ? 0 : 1, cancellationToken).ConfigureAwait(false);
         }
 
-        return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: false);
+        return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: false) with { OverlongLinks = overlong };
     }
 
     /// <summary>

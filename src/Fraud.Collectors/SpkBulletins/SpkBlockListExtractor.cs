@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using System.Text.RegularExpressions;
 using Fraud.Collectors.OfficialActions;
 using Fraud.Domain.DomainNames;
@@ -71,6 +73,19 @@ public sealed partial class SpkBlockListExtractor(
     /// <summary>Altlık sayılacak satırların aranacağı bölge: sayfanın ilk ve son bu kadar dolu satırı.</summary>
     private const int FurnitureZone = 5;
 
+    /// <summary>
+    /// İş miktarı sınırları (THREAT_MODEL B1). Gerçek bir bültenin çok üstündedir; ölçülmüş değil, seçilmiş sayılardır. Aşılırsa
+    /// bülten <see cref="SpkReviewReasons.ExtractionLimit"/> ile incelemeye gider ve HİÇ aday yazılmaz: Kesilmiş bir liste tam sanılabilirdi.
+    /// </summary>
+    public const int MaxTotalChars = 2_000_000;
+
+    public const int MaxLines = 50_000;
+
+    /// <summary>Tek satırın (birleştirilmiş satır dahil) en fazla uzunluğu.</summary>
+    public const int MaxLineChars = 10_000;
+
+    public const int MaxCandidates = 5_000;
+
     /// <summary>Bir listenin en fazla satırı. Bir bültende bundan uzun liste görülmedi; sonsuz okumaya karşı sınır.</summary>
     private const int MaxListLines = 3000;
 
@@ -85,6 +100,19 @@ public sealed partial class SpkBlockListExtractor(
     public BulletinExtraction Extract(IReadOnlyList<string> pages)
     {
         ArgumentNullException.ThrowIfNull(pages);
+        try
+        {
+            return ExtractCore(pages);
+        }
+        catch (Exception ex) when (ex is LimitExceededException or RegexMatchTimeoutException)
+        {
+            return new BulletinExtraction(null, [], SpkReviewReasons.ExtractionLimit, 0, 0);
+        }
+    }
+
+    private BulletinExtraction ExtractCore(IReadOnlyList<string> pages)
+    {
+        Limit(pages.Sum(p => (long)p.Length), MaxTotalChars);
         var reasons = SpkReviewReasons.None;
 
         var header = pages.Count > 0 ? SpkText.ReadHeader(pages[0]) : null;
@@ -115,6 +143,7 @@ public sealed partial class SpkBlockListExtractor(
         var unparsed = 0;
 
         var lastEnd = -1;
+        var nextUnread = 0; // bir liste satırı yalnızca bir kez okunur
         foreach (Match trigger in BlockSentence().Matches(flat))
         {
             // Cümle: engel ifadesinden önceki son noktadan (ya da daha yakınsa madde başlığından, ör. "c)") sonraki ilk
@@ -122,10 +151,11 @@ public sealed partial class SpkBlockListExtractor(
             // karardan gelmesin diye kategori ve düzeltme bu cümleden okunur. Tablo hücreleri noktasız bittiği için başlık da sınırdır.
             var triggerLineIndex = LineOf(lineStarts, trigger.Index);
             var sentenceStart = Math.Max(
-                Math.Max(flat.LastIndexOf('.', trigger.Index) + 1, Math.Max(0, trigger.Index - 1000)),
+                Math.Max(flat.LastIndexOf('.', trigger.Index, Math.Min(trigger.Index + 1, 1000)) + 1, Math.Max(0, trigger.Index - 1000)),
                 lineStarts[HeadingAtOrBefore(lines, triggerLineIndex)]);
-            var end = flat.IndexOf("verilmistir", trigger.Index, StringComparison.Ordinal);
-            var complete = end >= 0 && end - trigger.Index <= 800;
+            // En çok 800 karakter ileriye bakılır: Bütün metni her engel ifadesi için yeniden taramak karesel olurdu.
+            var end = flat.IndexOf("verilmistir", trigger.Index, Math.Min(flat.Length - trigger.Index, 800 + "verilmistir".Length), StringComparison.Ordinal);
+            var complete = end >= 0;
             var sentence = complete ? flat[sentenceStart..(end + "verilmistir".Length)] : flat[sentenceStart..Math.Min(flat.Length, trigger.Index + 200)];
 
             // Yalnızca internet sitesi kararları. "Sosyal medya hesaplarına erişimin engellenmesi" (101/3) liste getirmez, aday değildir.
@@ -159,7 +189,14 @@ public sealed partial class SpkBlockListExtractor(
             var category = CategoryOf(sentence);
             var articles = ArticlesOf(sentence);
             var before = candidates.Count;
-            var (lastLine, fragments) = ReadList(lines, endLine + 1, kind, category, articles, candidates);
+            if (endLine + 1 < nextUnread)
+            {
+                // Bu cümle önceki listenin okunan satırları içinde kaldı: Satırların hangi karara ait olduğu belirsiz, elle bakılsın.
+                reasons |= SpkReviewReasons.TriggerWithoutList;
+            }
+
+            var (lastLine, fragments) = ReadList(lines, Math.Max(endLine + 1, nextUnread), kind, category, articles, candidates);
+            nextUnread = Math.Max(nextUnread, lastLine + 1);
             for (var i = triggerLine; i <= lastLine && i < insideList.Length; i++)
             {
                 insideList[i] = true;
@@ -197,6 +234,7 @@ public sealed partial class SpkBlockListExtractor(
 
             foreach (var domain in Addresses(lines[i].Text))
             {
+                Limit(candidates.Count + 1, MaxCandidates);
                 candidates.Add(new BulletinCandidate(CandidateKind.OutsideList, domain.RegistrableDomain, domain.Host, lines[i].Page, null, string.Empty));
                 reasons |= SpkReviewReasons.OutsideAddresses;
             }
@@ -214,8 +252,9 @@ public sealed partial class SpkBlockListExtractor(
         var fragments = 0;
         var consecutive = 0;
         var last = start - 1;
-        for (var i = start; i < lines.Count && i < start + MaxListLines; i++)
+        for (var i = start; i < lines.Count; i++)
         {
+            Limit(i - start + 1, MaxListLines);
             var raw = lines[i].Text.TrimStart();
             var bulleted = raw.Length > 0 && BulletChars.Contains(raw[0]);
             var text = StripBullet(raw);
@@ -231,6 +270,7 @@ public sealed partial class SpkBlockListExtractor(
                 last = i;
                 foreach (var domain in found.Where(f => f.Domain is not null).Select(f => f.Domain!))
                 {
+                    Limit(output.Count + 1, MaxCandidates);
                     output.Add(new BulletinCandidate(KindFor(domain, kind), domain.RegistrableDomain, domain.Host, lines[i].Page, category, articles));
                 }
 
@@ -358,6 +398,8 @@ public sealed partial class SpkBlockListExtractor(
                     continue;
                 }
 
+                Limit(line.Length, MaxLineChars);
+                Limit(result.Count + 1, MaxLines);
                 result.Add(new PageLine(p + 1, line));
             }
         }
@@ -376,22 +418,38 @@ public sealed partial class SpkBlockListExtractor(
         var result = new List<PageLine>(lines.Count);
         for (var i = 0; i < lines.Count; i++)
         {
-            var current = lines[i];
-            while (i + 1 < lines.Count && ShouldJoin(current.Text, lines[i + 1].Text))
+            // Parçalar tek bir StringBuilder'da toplanır: Her adımda bütün satırı kopyalamak karesel olurdu. Karar için yalnızca
+            // satırın son sözcüğü (tail) gerekir; birleşen satırın uzunluğu ayrıca sınırlıdır.
+            var first = lines[i];
+            var tail = LastWord(first.Text);
+            StringBuilder? joined = null;
+            while (i + 1 < lines.Count && ShouldJoin(tail, lines[i + 1].Text))
             {
-                current = current with { Text = current.Text + lines[i + 1].Text };
-                i++;
+                var next = lines[++i].Text;
+                joined ??= new StringBuilder(first.Text);
+                joined.Append(next);
+                Limit(joined.Length, MaxLineChars);
+                tail = next.Contains(' ', StringComparison.Ordinal) ? LastWord(next) : tail + next;
             }
 
-            result.Add(current);
+            result.Add(joined is null ? first : first with { Text = joined.ToString() });
         }
 
         return result;
     }
 
-    private bool ShouldJoin(string current, string next)
+    private static string LastWord(string line) => line[(line.LastIndexOf(' ') + 1)..];
+
+    private static void Limit(long value, long max)
     {
-        var tail = current.Length == 0 ? string.Empty : current[(current.LastIndexOf(' ') + 1)..];
+        if (value > max)
+        {
+            throw new LimitExceededException();
+        }
+    }
+
+    private bool ShouldJoin(string tail, string next)
+    {
         var head = next.Split(' ', 2)[0];
         if (tail.Length < 2 || head.Length == 0)
         {
@@ -475,40 +533,45 @@ public sealed partial class SpkBlockListExtractor(
 
     private sealed record PageLine(int Page, string Text);
 
+    /// <summary>Yalnızca bu sınıfın içinde: Sınır aşımında okumayı bırakıp <see cref="Extract"/>'a döner.</summary>
+    [SuppressMessage("Design", "CA1064:Exceptions should be public", Justification = "Sınıfın dışına çıkmaz; Extract yakalar.")]
+    [SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "Mesaj ve iç istisna kullanılmaz.")]
+    private sealed class LimitExceededException : Exception;
+
     // Folded metinde "erişimin engellenmesi". Cümlede ayrıca "internet site" geçmeli (bkz. Extract). Satır sonu boşluk sayılır.
-    [GeneratedRegex(@"erisimin\s+engellenmesi", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"erisimin\s+engellenmesi", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex BlockSentence();
 
-    [GeneratedRegex(@"internet\s+site", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"internet\s+site", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex InternetSite();
 
     // Engel cümlesi dışında "erişim" ile kaldırma/düzeltme sözcüğü aynı cümlede (nokta görmeden en çok 300 karakter).
-    [GeneratedRegex(@"erisim[^.]{0,300}(?:kaldirilmasina|iptal|duzeltil|sehven|geri alin)|(?:kaldirilmasina|iptal|duzeltil|sehven|geri alin)[^.]{0,300}erisim(?:in|e)?\s+engel", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"erisim[^.]{0,300}(?:kaldirilmasina|iptal|duzeltil|sehven|geri alin)|(?:kaldirilmasina|iptal|duzeltil|sehven|geri alin)[^.]{0,300}erisim(?:in|e)?\s+engel", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex CorrectionSentence();
 
     // Kanun maddesi: "99/3 maddesi", "99/a maddesinin" (folded).
-    [GeneratedRegex(@"(?<![0-9/])(?<a>[0-9]{2,3}\s*/\s*(?:[0-9]{1,2}|a))\s+madde", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![0-9/])(?<a>[0-9]{2,3}\s*/\s*(?:[0-9]{1,2}|a))\s+madde", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex Article();
 
     // Yeni madde başlığı: "a) ...", "3. ...", "C. ...", "IV. ...". Liste burada biter.
-    [GeneratedRegex(@"\A(?:[a-zçğıöşü]\)|\(?[0-9]{1,2}[.)]\s+\p{L}|[A-ZÇĞİÖŞÜ]\.\s+\p{L}|[IVX]{1,5}\.\s+\p{L})", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:[a-zçğıöşü]\)|\(?[0-9]{1,2}[.)]\s+\p{L}|[A-ZÇĞİÖŞÜ]\.\s+\p{L}|[IVX]{1,5}\.\s+\p{L})", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex Heading();
 
     // Madde imleri: •, ▪, ●, ◦, ○, ■, -, *, Wingdings özel alanı (U+F0A7, U+F0B7, U+F0D8) ve "1." gibi sıra numarası.
-    [GeneratedRegex(@"\A(?:[\s•·▪●◦○■□\u2022\uF0A7\uF0B7\uF0D8*>-]+|\(?[0-9]{1,3}[.)-]\s+)+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:[\s•·▪●◦○■□\u2022\uF0A7\uF0B7\uF0D8*>-]+|\(?[0-9]{1,3}[.)-]\s+)+", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex BulletPrefix();
 
-    [GeneratedRegex(@"\A(?:[0-9]{1,4}|_{3,}|-{5,})\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:[0-9]{1,4}|_{3,}|-{5,})\z", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex PageNumberOrRule();
 
-    [GeneratedRegex(@"[\p{L}\p{N}](?:\.|\[\.\])[\p{L}\p{N}]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[\p{L}\p{N}](?:\.|\[\.\])[\p{L}\p{N}]", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex DotInside();
 
-    [GeneratedRegex(@"\[\.\]|\(\.\)|\[dot\]|\(dot\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\[\.\]|\(\.\)|\[dot\]|\(dot\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex DotVariant();
 
     // Adres: isteğe bağlı şema (hxxp dahil), en az iki etiketli ad, isteğe bağlı port ve yol. "@" öncesi ya da sonrası olamaz.
     [GeneratedRegex("""(?<![\p{L}\p{N}@._/-])(?<scheme>h(?:tt|xx)ps?(?::|\[:\])//)?(?<host>[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?(?:(?:\.|\[\.\]|\(\.\))[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?)+)(?::[0-9]{1,5})?(?<path>[/?#][^\s<>"']*)?""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex Address();
 }

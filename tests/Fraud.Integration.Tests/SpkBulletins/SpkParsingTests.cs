@@ -89,6 +89,90 @@ public sealed class SpkParsingTests
         Assert.Equal(1, page.DuplicateNumbers);
     }
 
+    // ---- Sınırlar (THREAT_MODEL B1, B2) ----
+
+    [Fact]
+    public void Links_longer_than_the_column_are_counted_and_skipped()
+    {
+        var longPath = "/data/" + new string('a', SpkBulletin.MaxUrlLength) + "/2026-81.pdf";
+        var html = $"<a href=\"{longPath}\">x</a><a href=\"/data/b/2026-80.pdf\">y</a>";
+
+        var page = SpkListingParser.Parse(html, Page, 2026, SpkBulletinOptions.AllowedHosts);
+
+        Assert.Equal((1, false), (page.OverlongLinks, page.LimitExceeded));
+        Assert.Equal([80], page.Bulletins.Select(b => b.Sequence));
+    }
+
+    /// <summary>Karesel çalışan girdiler. Süre sınırı olmasa dakikalar sürerdi; sonuç "okunamadı"dır, "bülten yok" değil.</summary>
+    [Theory]
+    [InlineData("<a href=\"/data/a/2026-1.pdf\">x</a>", "<")]
+    [InlineData("<a href=\"", ".pdf?")]
+    public void Hostile_listing_finishes_within_a_bounded_time(string prefix, string repeated)
+    {
+        var html = prefix + string.Concat(Enumerable.Repeat(repeated, 2_000_000 / repeated.Length));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var page = SpkListingParser.Parse(html, Page, 2026, SpkBulletinOptions.AllowedHosts);
+
+        Assert.True(page.LimitExceeded);
+        Assert.Empty(page.Bulletins);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Too_many_links_is_a_limit_not_a_partial_list()
+    {
+        var html = string.Concat(Enumerable.Repeat("<a href=\"/data/b/2026-80.pdf\">y</a>", SpkListingParser.MaxPdfLinks + 1));
+
+        var page = SpkListingParser.Parse(html, Page, 2026, SpkBulletinOptions.AllowedHosts);
+
+        Assert.True(page.LimitExceeded);
+        Assert.Empty(page.Bulletins);
+    }
+
+    private const string BlockSentence =
+        "d) SPKn'nun 99/3 maddesi uyarınca aşağıda adresleri yer alan internet sitelerine erişimin engellenmesi için karar verilmiştir.\n";
+
+    public static TheoryData<string> OverLimitTexts() => new(
+        new string('a', SpkBlockListExtractor.MaxTotalChars),                                                            // toplam metin
+        string.Concat(Enumerable.Repeat("a b\n", SpkBlockListExtractor.MaxLines + 1)),                                    // satır sayısı
+        new string('a', SpkBlockListExtractor.MaxLineChars + 1),                                                         // tek satır
+        string.Concat(Enumerable.Repeat("ab.cd-\n", SpkBlockListExtractor.MaxLineChars / 5)),                            // birleşen satır
+        BlockSentence + string.Concat(Enumerable.Range(0, 3001).Select(i => $"• a{i}.example\n")),                        // liste satırı
+        string.Concat(Enumerable.Range(0, SpkBlockListExtractor.MaxCandidates + 1).Select(i => $"a{i}.example\n")));     // aday sayısı
+
+    /// <summary>Her sınır bülteni incelemeye gönderir ve hiç aday yazdırmaz: Kesilmiş liste tam sanılmasın.</summary>
+    [Theory]
+    [MemberData(nameof(OverLimitTexts), DisableDiscoveryEnumeration = true)]
+    public void Every_extraction_limit_sends_the_bulletin_to_review_without_partial_candidates(string body)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Extractor().Extract([FirstPage() + "\n" + body]);
+
+        Assert.Equal(SpkReviewReasons.ExtractionLimit, result.Reasons);
+        Assert.Empty(result.Candidates);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), watch.Elapsed.ToString());
+    }
+
+    /// <summary>
+    /// Kısa satırlara bölünmüş engel cümleleri listeyi bitirmez. Eskiden her biri aynı kalan satırları yeniden aday yapıyordu
+    /// (karesel). Artık satır bir kez okunur: 40 cümle ve 1.200 adres, 5.000 aday sınırına takılmaz ve belirsizlik işaretlenir.
+    /// </summary>
+    [Fact]
+    public void Repeated_block_sentences_read_each_list_line_once()
+    {
+        var body = BlockSentence + string.Concat(Enumerable.Range(0, 40).Select(s =>
+            string.Concat(Enumerable.Range(0, 30).Select(i => $"• ad{s}x{i}.example\n")) + "internet sitelerine\nerişimin engellenmesi\nverilmiştir\n"));
+
+        var result = Extractor().Extract([FirstPage() + "\n" + body]);
+
+        Assert.False(result.Reasons.HasFlag(SpkReviewReasons.ExtractionLimit));
+        Assert.True(result.Reasons.HasFlag(SpkReviewReasons.TriggerWithoutList));
+        Assert.Equal(1200, result.Candidates.Count);
+        Assert.Equal(1, result.BlockLists);
+    }
+
     // ---- PDF başlığı ----
 
     [Theory]
@@ -266,7 +350,7 @@ public sealed class SpkParsingTests
 
         Assert.Equal(string.Join(',', SpkCandidateFile.Columns), lines[0]);
         Assert.Equal(
-            ",engel,ornek.example,www.ornek.example,2026/5,2026-01-15,kaldıraçlı,https://spk.gov.tr/data/ccc/2026-5.docx.pdf,2,99/4,2026-01-16,2026-12-25T06:00:00Z,evet,",
+            ",engel,ornek.example,www.ornek.example,2026/5,2026-01-15,kaldıraçlı,https://spk.gov.tr/data/ccc/2026-5.docx.pdf,2,99/4,2026-01-16,2026-12-25T06:00:00Z,evet,,",
             lines[1]);
     }
 

@@ -110,7 +110,8 @@ public sealed record EvaluationReport(
             sb.Append("  ").Append(StratumLabel(s, " / pozitife bağlı (E05, ana orana girmez)")).Append(": ").Append(FormatStratum(s, Strata));
             // Precision ve günlük alarm, isabet sayılarından geri hesaplanabilir: Hücre küçükse (bu tabakada ya da
             // recall'da) onlar da yazılmaz (mentör 5.4/2). Türkiye alt kümesinde ve "yeterli örnek yok" satırında hiç yazılmaz.
-            if (s.TurkeyLinkedSubset || s.BuildBelowMinimum)
+            // Betimleyici grupta (G3) precision da bir orandır, yazılmaz.
+            if (s.TurkeyLinkedSubset || s.BuildBelowMinimum || s.DescriptiveOnly)
             {
                 sb.AppendLine();
                 continue;
@@ -168,6 +169,9 @@ public sealed record EvaluationReport(
     /// <summary>"Yeterli örnek yok" satırının metni (G2 kurulumu 100'den az üye, önceden kayıtlı kural).</summary>
     public const string BelowMinimumText = "yeterli örnek yok";
 
+    /// <summary>G3 satırında oranın yerine yazılan metin.</summary>
+    public const string DescriptiveOnlyText = "oran hesaplanmaz, çünkü grup küçük kaldı (karar 2026-12-25)";
+
     /// <summary>Tabaka adı: grup / alt grup [/ pozitife bağlı] [/ Türkiye bağlantılı alt küme].</summary>
     public static string StratumLabel(StratumResult s, string linkedText)
     {
@@ -177,8 +181,9 @@ public sealed record EvaluationReport(
     }
 
     /// <summary>
-    /// Bir tabakanın yanlış alarm metni. Üç durum (DECISIONS 2026-11-24):
+    /// Bir tabakanın yanlış alarm metni. Dört durum (DECISIONS 2026-11-24 ve 2026-12-25):
     /// <list type="number">
+    /// <item>Betimleyici grup (G3): üye ve alarm sayısı, küçük hücre kuralıyla; oranın yerine gerekçe.</item>
     /// <item>Kurulum "yeterli örnek yok": Oran, isabet ve aralık yazılmaz; yalnızca birim sayısı (küçük hücre kuralıyla).</item>
     /// <item>Türkiye alt kümesi: Alt küme ya da tümleyeni (tamamı − alt küme) küçük hücreyse hiçbir sonuç sayısı yazılmaz.
     /// Tamamı zaten basılı olduğu için tümleyenin küçük sayısı "tamamı − alt küme" çıkarmasıyla geri bulunurdu. "≥36/40"
@@ -190,6 +195,11 @@ public sealed record EvaluationReport(
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentNullException.ThrowIfNull(strata);
+        if (s.DescriptiveOnly)
+        {
+            return "üye=" + Cell(s.FalseAlarms.Total) + ", alarm=" + HitsCell(s.FalseAlarms) + "; " + DescriptiveOnlyText;
+        }
+
         if (!s.TurkeyLinkedSubset)
         {
             return s.BuildBelowMinimum
@@ -224,12 +234,14 @@ public sealed record EvaluationReport(
     /// </summary>
     /// <remarks>
     /// <para><b>Küçük hücre:</b> İki satır birlikte basıldığı için okuyan çıkarma yapabilir: Birim farkı çıkarılan sayıyı,
-    /// isabet farkı çıkarılanların isabetini verir. Bu yüzden ikinci satır ancak şu üçü birden küçük hücre DEĞİLSE yazılır:
+    /// isabet farkı çıkarılanların isabetini verir. Bu yüzden ikinci satır ancak şunların hiçbiri küçük hücre DEĞİLSE yazılır: iki recall'un kendisi,
     /// çıkarılan sayı (en az 5), kalan test pozitifi (en az 5) ve çıkarılanların isabet hücresi (isabet ve tümleyeni en az 5).
     /// Kalan küçükse çıkarılan sayısı da "-" yazılır: Toplam test pozitifi zaten basılı.</para>
     /// <para><b>Sızıntı ölçütü</b> (DECISIONS 2026-11-30 madde 1, kilitli testten önce koda bağlandı): İki recall'un %95
     /// bootstrap aralıkları örtüşmüyorsa "grup sızıntısı var", örtüşüyorsa "grup sızıntısı bu ölçütle görülmedi" yazılır. Sabit
     /// bir yüzde puanı sınırı yoktur. Ölçüt <see cref="LeakVerdict"/> içindedir ve sonuca göre değiştirilmez.</para>
+    /// <para><b>Birincil aralık</b> (DECISIONS 2026-12-25, karar 3): Hüküm yalnızca BÜLTEN düzeyindeki aralıktan gelir. Küme
+    /// aralığı recall satırlarında bilgi olarak kalır ama ondan hüküm yazılmaz; yoksa iki hükümden sonuca göre biri seçilebilirdi.</para>
     /// </remarks>
     public static string SensitivityText(RateResult recall, ClusterSensitivity s)
     {
@@ -238,7 +250,9 @@ public sealed record EvaluationReport(
         var remaining = s.RecallWithout.Total;
         // Çıkarılanların hücresi: iki satırın farkı. Hiçbir yerde basılmaz, yalnızca küçük hücre denetimi için.
         var excludedCell = new RateResult(recall.Hits - s.RecallWithout.Hits, s.Excluded, null, null, null);
-        var showSecond = s.Excluded >= SmallCellLimit && remaining >= SmallCellLimit && !IsSmallCell(excludedCell);
+        // İki recall'un kendi hücresi de küçük olmamalı: Biri gizliyken "Fark" satırı onu ötekinden geri verirdi.
+        var showSecond = s.Excluded >= SmallCellLimit && remaining >= SmallCellLimit && !IsSmallCell(excludedCell)
+            && !IsSmallCell(recall) && !IsSmallCell(s.RecallWithout);
         var sb = new StringBuilder();
         sb.AppendLine("Duyarlılık (grup sızıntısı, önceden kayıtlı; bölme değişmedi; küme kuralı PositiveClusters, ağ kenarı: "
                       + (s.NetworkEdgesUsed ? "kullanıldı" : "ağ verisi verilmedi, yalnız sertifika ve ad gövdesi") + "):");
@@ -253,11 +267,11 @@ public sealed record EvaluationReport(
         }
 
         // Karar ikinci satır basılabildiğinde yazılır: Gizli bir satırın aralığı hakkında "örtüşüyor/örtüşmüyor" demek de bilgi verirdi.
-        // Raporda iki tür aralık var (küme ve bülten bootstrap'ı). Karar hangisinin geçerli olduğunu söylemediği için ölçüt ikisine
-        // de ayrı ayrı uygulanır ve iki sonuç da yazılır; biri seçilip öteki saklanmaz.
-        sb.AppendLine("  Sızıntı ölçütü (önceden kayıtlı): iki recall'un %95 bootstrap aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\".");
-        sb.AppendLine(Line("    Küme aralıklarıyla", showSecond ? LeakVerdict(recall.ClusterInterval, s.RecallWithout.ClusterInterval) : NotApplied));
-        sb.AppendLine(Line("    Bülten aralıklarıyla", showSecond ? LeakVerdict(recall.BulletinInterval, s.RecallWithout.BulletinInterval) : NotApplied));
+        // Tek hüküm var ve bülten aralığından gelir (karar 2026-12-25). LeakVerdict küme aralığıyla hiç çağrılmaz.
+        sb.AppendLine("  Sızıntı ölçütü (önceden kayıtlı): iki recall'un %95 bülten bootstrap aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\".");
+        sb.AppendLine(Line("    Hüküm (birincil, bülten aralığı)", showSecond ? LeakVerdict(recall.BulletinInterval, s.RecallWithout.BulletinInterval) : NotApplied));
+        sb.AppendLine("    Yukarıdaki satırlarda yazan küme aralığı yalnızca bilgidir, bu ölçüte girmez.");
+        sb.Append("  ").AppendLine(PositiveClusters.SkippedText(s.Skipped));
         return sb.ToString();
     }
 
@@ -301,16 +315,19 @@ public sealed record EvaluationReport(
         return r.Hits < SmallCellLimit || r.Total - r.Hits < SmallCellLimit;
     }
 
+    /// <summary>İsabet sayısı; isabet küçükse "&lt;5", tümleyeni küçükse yalnızca alt sınır (ör. 40 birimde "≥36").</summary>
+    private static string HitsCell(RateResult r) =>
+        r.Hits < SmallCellLimit ? Cell(r.Hits)
+        : r.Total - r.Hits < SmallCellLimit ? "≥" + (r.Total - SmallCellLimit + 1).ToString(CultureInfo.InvariantCulture)
+        : Cell(r.Hits);
+
     /// <summary>Bir oranın metni. Küçük hücrede yalnızca aralık biçiminde sayı: "&lt;5/40" ya da "≥36/40".</summary>
     public static string Format(RateResult r)
     {
         ArgumentNullException.ThrowIfNull(r);
         if (IsSmallCell(r))
         {
-            var hits = r.Hits < SmallCellLimit
-                ? "<" + SmallCellLimit.ToString(CultureInfo.InvariantCulture)
-                : "≥" + (r.Total - SmallCellLimit + 1).ToString(CultureInfo.InvariantCulture);
-            return hits + "/" + Cell(r.Total) + " (küçük hücre: sayı, oran ve aralık yazılmaz)";
+            return HitsCell(r) + "/" + Cell(r.Total) + " (küçük hücre: sayı, oran ve aralık yazılmaz)";
         }
 
         var text = Cell(r.Hits) + "/" + Cell(r.Total);
@@ -338,7 +355,8 @@ public sealed record EvaluationReport(
 /// <param name="Excluded">Ayardaki bir pozitifle aynı kümeye düşen test pozitifi sayısı.</param>
 /// <param name="RecallWithout">Bu pozitifler çıkarılınca recall (aynı eşik, aynı tahminler).</param>
 /// <param name="NetworkEdgesUsed">Küme kuralında ağ kenarı kullanıldı mı (ağ verisi verildi mi).</param>
-public sealed record ClusterSensitivity(int Excluded, RateResult RecallWithout, bool NetworkEdgesUsed);
+/// <param name="Skipped">Ad sayısı kuralı yüzünden kenar kurmayan ortak sertifikalar.</param>
+public sealed record ClusterSensitivity(int Excluded, RateResult RecallWithout, bool NetworkEdgesUsed, SkippedCertificates Skipped);
 
 /// <summary>
 /// Bütün hat: referans → bölme → eşik (yalnızca ayarda) → test tahminleri → metrikler.
@@ -399,7 +417,7 @@ public static class EvaluationRunner
         IReadOnlyList<Observation> ObservationsOf(Subject s) => byId.GetValueOrDefault(s.Id) ?? [];
 
         // 3) Eşik: yalnızca ayar bölmesindeki, pozitife bağlı olmayan G4 kontrolleri (DECISIONS 2026-11-21). G4 alan adındaki
-        // kelimeye bakılmadan seçilir; G1, G2, G3 ve Çerçeve K eşiğe girmez, seçilen eşikte grup ve çerçeve başına ayrı raporlanır.
+        // kelimeye bakılmadan seçilir; G1, G2, G3 ve Çerçeve K eşiğe girmez, ayrı raporlanır (G3 oransız, yalnızca ham sayı).
         // Çerçeve K koşulu ayrıca yazılır (DECISIONS 2026-11-24): Bugün G4b yalnızca N'den kurulur, ama ileride K taşıyan bir
         // G4 birimi gelirse yalnızca gruba bakan süzgeç onu sessizce eşiğe alırdı. K kelime filtresinden geçtiği için eşiği yukarı iter.
         var calibration = all
@@ -436,14 +454,15 @@ public static class EvaluationRunner
         var positives = all.Where(s => s.IsPositive && s.ReferenceTime is not null).ToList();
         var tuning = positives.Where(s => split.PartOf(s.Id) == SplitPart.Tuning).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var profileOf = networkProfileOf ?? (s => new NetworkProfile(s.Id, NetworkIndex.AsOf(s), null, [], []));
-        var tied = PositiveClusters.SameClusterAsTuning(positives, observations, profileOf, tuning);
+        var (edges, skipped) = PositiveClusters.Edges(positives, observations, profileOf);
+        var tied = PositiveClusters.SameClusterAsTuning(positives, edges, tuning);
 
         var excluded = test.Count(s => s.IsPositive && tied.Contains(s.Id));
         var reduced = test.Where(s => !(s.IsPositive && tied.Contains(s.Id))).ToList();
         var (recallWithout, _, _, _) = MetricsCalculator.Compute(new MetricsInput(
             reduced, predictions, config.BaseRate, config.DailyNewDomains, config.MinCountForRates, config.BootstrapIterations,
             config.Seed + "|sensitivity"));
-        return new ClusterSensitivity(excluded, recallWithout, networkProfileOf is not null);
+        return new ClusterSensitivity(excluded, recallWithout, networkProfileOf is not null, skipped);
     }
 
     /// <summary>

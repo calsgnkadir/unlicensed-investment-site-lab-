@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Fraud.Domain.OfficialActions;
 
 namespace Fraud.Collectors.SpkBulletins;
 
@@ -14,7 +15,12 @@ public sealed record ListingPage(
     int ForeignHostLinks,
     int UnparsedNames,
     int OtherYear,
-    int DuplicateNumbers);
+    int DuplicateNumbers,
+    int OverlongLinks = 0)
+{
+    /// <summary>Süre ya da bağlantı sınırı aşıldı: Sayfa okunmamış sayılır, "bülten yok" denmez.</summary>
+    public bool LimitExceeded { get; init; }
+}
 
 /// <summary>
 /// SPK bülten liste sayfasını (HTML) okur. Yalnızca <c>.pdf</c> ile biten ve SPK'nın kendi ana bilgisayarına giden bağlantılar alınır.
@@ -41,13 +47,34 @@ public static partial class SpkListingParser
         ["temmuz"] = 7, ["agustos"] = 8, ["eylul"] = 9, ["ekim"] = 10, ["kasim"] = 11, ["aralik"] = 12,
     };
 
+    /// <summary>Bir sayfadaki en çok PDF bağlantısı. Gerçek sayfada yaklaşık 30 bağlantı var.</summary>
+    public const int MaxPdfLinks = 2000;
+
     public static ListingPage Parse(string html, Uri pageUrl, int year, IReadOnlyCollection<string> allowedHosts)
     {
         ArgumentNullException.ThrowIfNull(html);
         ArgumentNullException.ThrowIfNull(pageUrl);
         ArgumentNullException.ThrowIfNull(allowedHosts);
 
-        var links = PdfHref().Matches(html).ToList();
+        try
+        {
+            return ParseCore(html, pageUrl, year, allowedHosts);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return new ListingPage([], 0, 0, 0, 0, 0) { LimitExceeded = true };
+        }
+    }
+
+    private static ListingPage ParseCore(string html, Uri pageUrl, int year, IReadOnlyCollection<string> allowedHosts)
+    {
+        // Take(sınır + 1): Sınır aşılınca gerisi hiç aranmaz.
+        var links = PdfHref().Matches(html).Take(MaxPdfLinks + 1).ToList();
+        if (links.Count > MaxPdfLinks)
+        {
+            return new ListingPage([], links.Count, 0, 0, 0, 0) { LimitExceeded = true };
+        }
+
         var after = new DateOnly?[links.Count];
         var before = new DateOnly?[links.Count];
         for (var i = 0; i < links.Count; i++)
@@ -60,7 +87,7 @@ public static partial class SpkListingParser
         var dates = before.Count(d => d is not null) > after.Count(d => d is not null) ? before : after;
         var result = new List<ListedBulletin>();
         var seen = new HashSet<int>();
-        int foreign = 0, unparsed = 0, otherYear = 0, duplicates = 0;
+        int foreign = 0, unparsed = 0, otherYear = 0, duplicates = 0, overlong = 0;
 
         for (var i = 0; i < links.Count; i++)
         {
@@ -72,6 +99,13 @@ public static partial class SpkListingParser
                 || !allowedHosts.Contains(url.IdnHost.ToLowerInvariant(), StringComparer.Ordinal))
             {
                 foreign++;
+                continue;
+            }
+
+            if (url.AbsoluteUri.Length > SpkBulletin.MaxUrlLength)
+            {
+                // Sütuna sığmayan tek bağlantı, toplu kayıtta öteki bültenleri de düşürürdü (THREAT_MODEL B2). Sayılır ve atlanır.
+                overlong++;
                 continue;
             }
 
@@ -98,7 +132,7 @@ public static partial class SpkListingParser
             result.Add(new ListedBulletin(n.Year, n.Sequence, url, dates[i]));
         }
 
-        return new ListingPage(result, links.Count, foreign, unparsed, otherYear, duplicates);
+        return new ListingPage(result, links.Count, foreign, unparsed, otherYear, duplicates, overlong);
     }
 
     /// <summary>Adresin son parçasından (yüzde kodları açılmış) yıl ve numara. Uymazsa <c>null</c>.</summary>
@@ -157,19 +191,19 @@ public static partial class SpkListingParser
     }
 
     // Yalnızca yolu ".pdf" ile biten bağlantılar (sorgu ya da parça olabilir). Tırnak türü serbest.
-    [GeneratedRegex("""href\s*=\s*["'](?<href>[^"'<>]+?\.pdf(?:[?#][^"'<>]*)?)["']""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""href\s*=\s*["'](?<href>[^"'<>]+?\.pdf(?:[?#][^"'<>]*)?)["']""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex PdfHref();
 
     // yıl-numara, sonra rakam olmayan herhangi bir şey, sonunda ".pdf". Örnek: 2026-5.docx.pdf, 2026-87-.pdf
-    [GeneratedRegex(@"\A(?<y>20[0-9]{2})-(?<n>[0-9]{1,3})(?![0-9])[^/]*\.pdf\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?<y>20[0-9]{2})-(?<n>[0-9]{1,3})(?![0-9])[^/]*\.pdf\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex FileName();
 
-    [GeneratedRegex("<[^>]*>", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("<[^>]*>", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex Tag();
 
-    [GeneratedRegex(@"(?<![0-9])(?<d>[0-9]{1,2})[./](?<m>[0-9]{1,2})[./](?<y>20[0-9]{2})(?![0-9])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![0-9])(?<d>[0-9]{1,2})[./](?<m>[0-9]{1,2})[./](?<y>20[0-9]{2})(?![0-9])", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex NumericDate();
 
-    [GeneratedRegex(@"(?<![0-9])(?<d>[0-9]{1,2})\s+(?<m>[a-z]+)\s+(?<y>20[0-9]{2})(?![0-9])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![0-9])(?<d>[0-9]{1,2})\s+(?<m>[a-z]+)\s+(?<y>20[0-9]{2})(?![0-9])", RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex TextDate();
 }

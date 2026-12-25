@@ -59,7 +59,7 @@ public sealed class ThresholdTests
 
     /// <summary>
     /// Ayar kontrollerinin çoğu Çerçeve K (hepsi baseline'da 1). Eski kuralda eşik 1'in üstüne çıkar ve baseline hiç alarm vermezdi.
-    /// Yeni kuralda eşik G4'ten seçilir: baseline pozitiflerin yaklaşık yarısını yakalar, K'nın %100 yanlış alarmı ayrı satırda görünür.
+    /// Yeni kuralda eşik G4'ten seçilir: baseline pozitiflerin yaklaşık yarısını yakalar, K'nın hepsinin alarm verdiği ayrı satırda ham sayı olarak görünür.
     /// </summary>
     [Fact]
     public void Frame_K_heavy_tuning_set_does_not_silence_baseline()
@@ -72,7 +72,8 @@ public sealed class ThresholdTests
         Assert.True(report.Threshold <= 1, "eşik 1'in üstünde: baseline susturuldu");
         Assert.InRange(report.Recall.Rate!.Value, 0.4, 0.6);
         var frameK = report.Strata.Single(s => s.Group == SubjectGroup.ControlHardNegative && s.Subgroup == Subgroup.FrameTermConditioned);
-        Assert.Equal(1.0, frameK.FalseAlarms.Rate); // tanım gereği; ölçüm değil, ayrı raporlanır
+        Assert.Equal(frameK.FalseAlarms.Total, frameK.FalseAlarms.Hits); // tanım gereği hepsi alarm; ölçüm değil
+        Assert.Null(frameK.FalseAlarms.Rate); // G3 yalnızca betimleyici (karar 2026-12-25)
         var g4 = report.Strata.Single(s => s.Group == SubjectGroup.ControlRandom && !s.LinkedToPositive);
         Assert.Equal(0.0, g4.FalseAlarms.Rate);
     }
@@ -89,8 +90,10 @@ public sealed class ThresholdTests
 
         Assert.Equal(a.Threshold, b.Threshold);
         Assert.Equal(a.Recall.Rate, b.Recall.Rate);
-        Assert.Equal(1.0, a.Strata.Single(s => s.Group == SubjectGroup.ControlHardNegative).FalseAlarms.Rate);
-        Assert.Equal(0.0, b.Strata.Single(s => s.Group == SubjectGroup.ControlHardNegative).FalseAlarms.Rate);
+        var (g3A, g3B) = (a.Strata.Single(s => s.Group == SubjectGroup.ControlHardNegative).FalseAlarms,
+            b.Strata.Single(s => s.Group == SubjectGroup.ControlHardNegative).FalseAlarms);
+        Assert.Equal(g3A.Total, g3A.Hits);
+        Assert.Equal(0, g3B.Hits);
     }
 
     [Theory]

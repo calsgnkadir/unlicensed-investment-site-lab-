@@ -15,7 +15,10 @@ public enum SubjectGroup
     /// <summary>G2: Finans haber ve eğitim siteleri.</summary>
     ControlFinanceNews = 4,
 
-    /// <summary>G3: Aynı dönemde ilk sertifikasını almış, finans kelimesi içeren normal alan adları (zor negatifler).</summary>
+    /// <summary>
+    /// G3: Aynı dönemde ilk sertifikasını almış, finans kelimesi içeren normal alan adları (zor negatifler). Yalnızca
+    /// betimleyicidir: yanlış alarm oranı hesaplanmaz (karar 2026-12-25; <c>StratumResult.DescriptiveOnly</c>).
+    /// </summary>
     ControlHardNegative = 5,
 
     /// <summary>G4: Rastgele normal siteler (G4a Tranco, G4b CT tarafsız örnek).</summary>

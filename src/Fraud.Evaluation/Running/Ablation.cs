@@ -118,7 +118,7 @@ public static class Ablation
         if (rows.Any(r => r.Variant.Contains("brand", StringComparison.Ordinal)))
         {
             sb.AppendLine("  NOT: Marka listesi G1'den kurulur; G1'in kendi adları marka sinyalinde tanım gereği 0 alır (yöntem 2.4).");
-            sb.AppendLine("       G1 satırındaki oran marka sinyali için ölçüm değildir; sınav pozitifler, G3 ve G4'tür.");
+            sb.AppendLine("       G1 satırındaki oran marka sinyali için ölçüm değildir; sınav pozitifler ve G4'tür.");
         }
 
         if (rows.Any(r => r.Variant.Contains("new-cert-lexicon", StringComparison.Ordinal)))
@@ -156,7 +156,7 @@ public static class Ablation
             {
                 // Ana raporla aynı biçimleyici: "yeterli örnek yok" ve Türkiye alt kümesinin tümleyen kuralı burada da geçerli.
                 sb.Append("    ").Append(EvaluationReport.StratumLabel(s, " / pozitife bağlı"))
-                  .Append(": yanlış alarm ").AppendLine(EvaluationReport.FormatStratum(s, r.Strata));
+                  .Append(s.DescriptiveOnly ? ": " : ": yanlış alarm ").AppendLine(EvaluationReport.FormatStratum(s, r.Strata));
             }
         }
 

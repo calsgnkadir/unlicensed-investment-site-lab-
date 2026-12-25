@@ -63,6 +63,12 @@ public enum SpkReviewReasons
 
     /// <summary>Elle düzenlenmiş aday dosyasının üstüne yazılmadı; yeni sonuç ayrı dosyada.</summary>
     EditedFileKept = 512,
+
+    /// <summary>Metin, satır, aday ya da düzenli ifade süresi sınırı aşıldı. Aday üretilmez; kısmi sonuç yazılmaz.</summary>
+    ExtractionLimit = 1024,
+
+    /// <summary>Önceki okuma denemesi bitmeden süreç durdu (ör. bellek). Aynı dosya kendiliğinden yeniden okunmaz.</summary>
+    ExtractionInterrupted = 2048,
 }
 
 /// <summary>
@@ -80,6 +86,11 @@ public enum SpkReviewReasons
 /// </remarks>
 public sealed class SpkBulletin
 {
+    /// <summary>Sütun uzunlukları. Uzun bağlantı ayrıştırıcıda atlanır, uzun ETag <c>null</c> yazılır.</summary>
+    public const int MaxUrlLength = 512;
+
+    public const int MaxETagLength = 256;
+
     // EF Core için.
     private SpkBulletin()
     {
@@ -160,6 +171,15 @@ public sealed class SpkBulletin
 
     public DateTimeOffset? ExtractedAt { get; private set; }
 
+    /// <summary>
+    /// Okunmasına başlanan ama sonucu henüz yazılmayan PDF'nin özeti. Okumadan ÖNCE kaydedilir, sonuç yazılınca silinir. Yeni bir
+    /// çalıştırmada hâlâ doluysa önceki süreç o dosyada durmuştur.
+    /// </summary>
+    public string? ExtractionAttemptSha256 { get; private set; }
+
+    public bool HasInterruptedExtraction =>
+        ExtractionAttemptSha256 is not null && string.Equals(ExtractionAttemptSha256, Sha256, StringComparison.Ordinal);
+
     /// <summary>Toplayıcının yazdığı aday dosyasının özeti. Dosya bundan farklıysa elle düzenlenmiştir; üstüne yazılmaz.</summary>
     public string? CandidateFileSha256 { get; private set; }
 
@@ -205,7 +225,8 @@ public sealed class SpkBulletin
 
         Sha256 = sha256;
         ByteCount = bytes;
-        ETag = etag;
+        // Uzun ETag kesilmez, atılır: Kesilmiş değer koşullu istekte hiçbir zaman eşleşmezdi.
+        ETag = etag is { Length: > MaxETagLength } ? null : etag;
         LastModified = lastModified;
         FetchedAt = now;
         DownloadedUrl = Url;
@@ -241,6 +262,12 @@ public sealed class SpkBulletin
         }
     }
 
+    /// <summary>Okuma başlıyor. Çağıran bunu okumadan önce veritabanına kaydetmelidir.</summary>
+    public void BeginExtraction() => ExtractionAttemptSha256 = Sha256;
+
+    /// <summary>Okuma kullanıcı tarafından iptal edildi (çökme değil): Sonraki çalıştırma yeniden dener.</summary>
+    public void CancelExtraction() => ExtractionAttemptSha256 = null;
+
     /// <summary>Metin okuma sonucu. Hiçbir alan adı buraya gelmez; yalnızca numara, tarih ve sayılar.</summary>
     public void RecordExtraction(
         string? headerNumber, DateOnly? headerDate, int? pageCount, int candidateCount, SpkReviewReasons reasons,
@@ -255,6 +282,7 @@ public sealed class SpkBulletin
         ReviewReasons = reasons | (ReviewReasons & SpkReviewReasons.ContentChanged);
         ExtractedSha256 = Sha256;
         ExtractedAt = now;
+        ExtractionAttemptSha256 = null;
         CandidateFileSha256 = candidateFileSha256 ?? CandidateFileSha256;
         Status = StatusFromExtraction(hasBlockList);
     }

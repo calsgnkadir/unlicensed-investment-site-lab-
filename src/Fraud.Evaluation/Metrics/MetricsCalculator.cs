@@ -27,6 +27,14 @@ public sealed record StratumResult(
 
     /// <summary>Kurulum "yeterli örnek yok" kuralına takıldı: Oran, aralık ve türetilmiş değerler hiç hesaplanmadı.</summary>
     public bool BuildBelowMinimum { get; init; }
+
+    /// <summary>
+    /// G3 yalnızca betimleyicidir (DECISIONS 2026-12-25, karar 4): İlk üç haftada toplam 5 ad seçilebildi, bu sayıyla verilen
+    /// oran yanıltıcı olur. Gruptan türetilir, ayarlanamaz: Grup sonradan büyüse de oran kendiliğinden geri gelmez.
+    /// </summary>
+    public bool DescriptiveOnly => IsDescriptiveOnly(Group);
+
+    public static bool IsDescriptiveOnly(SubjectGroup group) => group == SubjectGroup.ControlHardNegative;
 }
 
 /// <summary>Erken uyarı süresi: karar tarihi − ilk alarm (gün). SPK karar tarihi ilk tespit tarihi değildir.</summary>
@@ -91,6 +99,13 @@ public static class MetricsCalculator
             List<Subject> members = [.. g];
             var key = "fa-" + g.Key.Group + "-" + g.Key.Subgroup + "-" + g.Key.LinkedToPositive;
 
+            // G3: yalnızca ham sayı. Oran burada, kaynağında hiç üretilmez; precision ve günlük alarm da orandan türediği için yok.
+            if (StratumResult.IsDescriptiveOnly(g.Key.Group))
+            {
+                strata.Add(new StratumResult(g.Key.Group, g.Key.Subgroup, g.Key.LinkedToPositive, RawCounts(members, input), null, null, null));
+                continue;
+            }
+
             // "Yeterli örnek yok" (G2 kurulumu 100'den az): Oran burada, kaynağında hiç üretilmez. Böylece rapor, ablasyon farkı
             // ya da precision gibi hiçbir sonraki adım onu yanlışlıkla basamaz. Tek birim bile işaretliyse tabaka işaretli
             // sayılır (tutucu taraf).
@@ -145,11 +160,15 @@ public static class MetricsCalculator
     private static StratumResult Withheld(
         (SubjectGroup Group, Subgroup Subgroup, bool LinkedToPositive) key, List<Subject> subjects, MetricsInput input, bool turkeyLinkedSubset) =>
         new(key.Group, key.Subgroup, key.LinkedToPositive,
-            new RateResult(subjects.Count(s => input.Predictions[s.Id].Alarmed), subjects.Count, null, null, null), null, null, null)
+            RawCounts(subjects, input), null, null, null)
         {
             TurkeyLinkedSubset = turkeyLinkedSubset,
             BuildBelowMinimum = true,
         };
+
+    /// <summary>Yalnızca ham sayılar: oran ve aralık yok.</summary>
+    private static RateResult RawCounts(List<Subject> subjects, MetricsInput input) =>
+        new(subjects.Count(s => input.Predictions[s.Id].Alarmed), subjects.Count, null, null, null);
 
     /// <summary>
     /// Erken uyarı: yakalanan her pozitif için (karar − ilk alarm) gün. Ortanca, sıralı listenin ortası; çift sayıda
@@ -182,7 +201,7 @@ public static class MetricsCalculator
         if (subjects.Count < input.MinCountForRates)
         {
             // 10'dan az birim: yüzde ve aralık yok, yalnızca "hits / total" ham sayısı.
-            return new RateResult(hits, subjects.Count, null, null, null);
+            return RawCounts(subjects, input);
         }
 
         var seed = input.BootstrapSeed + "|" + seedSuffix;

@@ -8,6 +8,12 @@ namespace Fraud.Collectors.SpkBulletins;
 public static partial class SpkText
 {
     /// <summary>
+    /// Güvenilmez metinde çalışan her düzenli ifadenin süre sınırı (2 sn). Bazı kalıplar düşmanca girdide karesel çalışır
+    /// (THREAT_MODEL B1). Süre dolunca <see cref="RegexMatchTimeoutException"/> atılır; çağıran bunu "okunamadı" sayar.
+    /// </summary>
+    internal const int RegexTimeoutMs = 2000;
+
+    /// <summary>
     /// PDF'den gelen metni sadeleştirir: NFKC, görünmez karakterler atılır, tire türleri düz tireye çevrilir,
     /// satır sonları <c>\n</c> olur, kontrol karakterleri boşluğa döner.
     /// </summary>
@@ -106,7 +112,7 @@ public static partial class SpkText
 
     // "\A\s*": başlığın hemen ardında olmalı. "[0-9]": .NET'te "\d" başka dillerin rakamlarını da kabul eder.
     [GeneratedRegex(@"\A\s{0,40}(?<y>20[0-9]{2})\s*/\s*(?<n>[0-9]{1,3})\s+(?<date>[0-9]{2}/[0-9]{2}/20[0-9]{2})(?![0-9])",
-        RegexOptions.CultureInvariant)]
+        RegexOptions.CultureInvariant, SpkText.RegexTimeoutMs)]
     private static partial Regex HeaderPattern();
 }
 

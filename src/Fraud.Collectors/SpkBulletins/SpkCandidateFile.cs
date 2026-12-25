@@ -34,13 +34,14 @@ public sealed class SpkPaths(RepoContext repo)
 /// <remarks>
 /// Üç zaman ayrı sütundadır: <c>karar_tarihi</c> PDF başlığındaki tarih, <c>liste_tarihi</c> liste sayfasındaki tarih,
 /// <c>ilk_gorulme</c> toplayıcının bülteni ilk gördüğü an (UTC). <c>observed_at</c> içe aktarma anında yazılır.
+/// <c>pdf_sha256</c> satırların okunduğu PDF'nin özetidir: SPK dosyayı sonra değiştirirse eski onaylı dosya yüklenemez (B4).
 /// </remarks>
 public static class SpkCandidateFile
 {
     public static readonly IReadOnlyList<string> Columns =
     [
         "onay", "tur", "alan_adi", "listede_gecen", "bulten_no", "karar_tarihi", "kategori", "kaynak_url",
-        "sayfa", "engel_maddesi", "liste_tarihi", "ilk_gorulme", "geriye_donuk", "inceleme",
+        "sayfa", "engel_maddesi", "liste_tarihi", "ilk_gorulme", "geriye_donuk", "inceleme", "pdf_sha256",
     ];
 
     public static string KindName(CandidateKind kind) => kind switch
@@ -81,6 +82,7 @@ public static class SpkCandidateFile
             ["ilk_gorulme"] = bulletin.FirstSeenAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", c),
             ["geriye_donuk"] = bulletin.Backfill ? "evet" : "hayır",
             ["inceleme"] = extraction.Reasons == SpkReviewReasons.None ? string.Empty : extraction.Reasons.ToString(),
+            ["pdf_sha256"] = bulletin.Sha256 ?? string.Empty,
         };
 
         var rows = new List<Dictionary<string, string>>();

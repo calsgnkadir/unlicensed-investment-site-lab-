@@ -42,14 +42,26 @@ public sealed class OfficialActionImporter(
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        var hosts = parsed.Rows.Select(r => r.Domain.Host).Distinct(StringComparer.Ordinal).ToList();
+        // Aday satırı yalnızca bültenin GÜNCEL PDF'sinden okunduysa yüklenir (THREAT_MODEL B4).
+        var numbers = parsed.Rows.Select(r => r.BulletinNumber).Concat(parsed.Rejections.Select(r => r.BulletinNumber).OfType<string>()).Distinct().ToList();
+        var bulletins = await db.SpkBulletins
+            .Where(b => numbers.Contains(b.Number) || (b.HeaderNumber != null && numbers.Contains(b.HeaderNumber)))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var outdated = parsed.Rows.Where(r => IsOutdated(r, parsed.IsCandidateFile, bulletins)).ToList();
+        var rows = parsed.Rows.Except(outdated).ToList();
+        var rejections = parsed.Rejections
+            .Concat(outdated.Select(r => new RowRejection(r.RowNumber, RowRejectionReason.OutdatedPdf,
+                "satır bültenin güncel PDF'sinden okunmamış", r.BulletinNumber)))
+            .OrderBy(r => r.RowNumber).ToList();
+
+        var hosts = rows.Select(r => r.Domain.Host).Distinct(StringComparer.Ordinal).ToList();
         var domains = await db.Domains
             .Where(d => hosts.Contains(d.Host))
             .ToDictionaryAsync(d => d.Host, StringComparer.Ordinal, cancellationToken)
             .ConfigureAwait(false);
 
         var newDomains = 0;
-        foreach (var row in parsed.Rows)
+        foreach (var row in rows)
         {
             if (!domains.ContainsKey(row.Domain.Host))
             {
@@ -75,7 +87,7 @@ public sealed class OfficialActionImporter(
         var alreadyPresent = 0;
         var conflicts = new List<RowConflict>();
 
-        foreach (var row in parsed.Rows)
+        foreach (var row in rows)
         {
             var domain = domains[row.Domain.Host];
             var key = (row.BulletinNumber, domain.Id);
@@ -102,12 +114,17 @@ public sealed class OfficialActionImporter(
             inserted++;
         }
 
-        // Toplayıcının bülten tablosunda bu bültenler varsa "içe aktarıldı" olarak işaretlenir. Yalnızca çakışmasız satırı
-        // olan bültenler sayılır. Tablo bu bültenleri tanımıyorsa (ör. Aşama 0 dosyası) hiçbir şey değişmez.
+        // "İçe aktarıldı" = bültenin bu dosyadaki işi BİTTİ: en az bir satırı yüklendi (ya da zaten vardı) ve hiçbir satırı reddedilmedi
+        // ya da çakışmadı. Yoksa onay bekleyen satırlar bekleyenler sayısından düşerdi. Numarası okunamayan bir ret hangi bültene ait
+        // belli olmadığı için dosyadaki bütün bültenleri bekletir. Tablo bülteni tanımıyorsa (ör. Aşama 0) hiçbir şey değişmez.
         var conflicted = conflicts.Select(c => c.RowNumber).ToHashSet();
-        var importedNumbers = parsed.Rows.Where(r => !conflicted.Contains(r.RowNumber)).Select(r => r.BulletinNumber).Distinct().ToList();
-        var bulletins = await db.SpkBulletins.Where(b => importedNumbers.Contains(b.Number)).ToListAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var bulletin in bulletins)
+        var openNumbers = rejections.Select(r => r.BulletinNumber)
+            .Concat(rows.Where(r => conflicted.Contains(r.RowNumber)).Select(r => r.BulletinNumber)).ToHashSet();
+        var imported = openNumbers.Contains(null)
+            ? []
+            : bulletins.Where(b => !openNumbers.Contains(b.Number) && !openNumbers.Contains(b.HeaderNumber ?? b.Number)
+                                   && rows.Any(r => IsBulletinOf(b, r))).ToList();
+        foreach (var bulletin in imported)
         {
             bulletin.MarkImported();
         }
@@ -116,8 +133,31 @@ public sealed class OfficialActionImporter(
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new OfficialActionImportReport(
-            parsed.Rows.Count, inserted, alreadyPresent, newDomains, conflicts, parsed.Rejections,
-            parsed.SkippedNotApproved, parsed.SkippedNotBlock, bulletins.Count);
+            rows.Count, inserted, alreadyPresent, newDomains, conflicts, rejections,
+            parsed.SkippedNotApproved, parsed.SkippedNotBlock, imported.Count);
+    }
+
+    /// <summary>
+    /// Satır bu bültenden mi. Özet varsa PDF ile eşleşir; numara liste adı ya da PDF başlığı olabilir (ikisi farklı çıkabiliyor,
+    /// aday dosyasına başlıktaki yazılır). Özet yoksa yalnızca numara.
+    /// </summary>
+    private static bool IsBulletinOf(SpkBulletin b, OfficialActionRow r) =>
+        r.PdfSha256 is null
+            ? b.Number == r.BulletinNumber
+            : string.Equals(b.Sha256, r.PdfSha256, StringComparison.OrdinalIgnoreCase)
+              && (b.Number == r.BulletinNumber || b.HeaderNumber == r.BulletinNumber);
+
+    /// <summary>Aşama 0 dosyasında bu denetim yoktur. Özet sütunu olmayan eski aday dosyası, PDF hiç değişmediyse geçerlidir.</summary>
+    private static bool IsOutdated(OfficialActionRow r, bool isCandidateFile, List<SpkBulletin> bulletins)
+    {
+        if (!isCandidateFile)
+        {
+            return false;
+        }
+
+        return r.PdfSha256 is null
+            ? bulletins.Any(b => (b.Number == r.BulletinNumber || b.HeaderNumber == r.BulletinNumber) && b.ContentChangedAt is not null)
+            : !bulletins.Any(b => IsBulletinOf(b, r));
     }
 
     private static List<string> Compare(OfficialAction current, OfficialActionRow row)

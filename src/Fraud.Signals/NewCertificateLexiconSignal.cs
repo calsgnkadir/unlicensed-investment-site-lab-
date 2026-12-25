@@ -15,7 +15,7 @@ namespace Fraud.Signals;
 /// "sözlük eşleşmesi + en az bir sertifika" olur. "Yeni" şartı alarmın NE ZAMAN verildiğini belirler (ilk 28 gün),
 /// verilip verilmediğini değil. Canlı sistem de aynı şekilde çalışırdı: Alarm o 28 günde verilir ya da hiç verilmez.</para>
 /// <para>G3 NOTU: G3 (zor negatifler) "aynı dönemde ilk sertifikasını almış ve sözlükle eşleşen" adlardan kurulur. Bu
-/// sinyal G3'te tanım gereği alarm verir; G3'teki yanlış alarm oranı bu sinyal için ölçüm değil, kurgudur.</para>
+/// sinyal G3'te tanım gereği alarm verir. G3 için zaten oran hesaplanmaz, yalnızca ham sayı yazılır (karar 2026-12-25).</para>
 /// </remarks>
 public sealed class NewCertificateLexiconSignal(FinanceLexicon lexicon, int maxAgeDays) : ISignal
 {

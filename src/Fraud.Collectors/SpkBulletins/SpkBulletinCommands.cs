@@ -88,7 +88,7 @@ public static class SpkBulletinCommands
         await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
             $"Liste sayfası: {s.ListPages}, listedeki bülten: {s.Listed}, yeni: {s.New}, adresi değişen: {s.UrlChanged}, " +
             $"indirilen: {s.Downloaded}, değişmemiş (304): {s.NotModified}, içeriği değişen: {s.ContentChanged}, başarısız: {s.Failed}, " +
-            $"numara boşluğu: {s.SequenceGaps}")).ConfigureAwait(false);
+            $"numara boşluğu: {s.SequenceGaps}, çok uzun olduğu için atlanan bağlantı: {s.OverlongLinks}")).ConfigureAwait(false);
         if (s.StoppedEarly)
         {
             await output.WriteLineAsync("Çalışma erken durdu: " + (s.Problem ?? "sunucu hata verdi (429/5xx); kalanlar yarına kaldı.")).ConfigureAwait(false);
@@ -119,7 +119,8 @@ public static class SpkBulletinCommands
         await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
             $"Okunan bülten: {s.Processed}, engel yok: {s.NoBlock}, aday var: {s.WithCandidates}, inceleme gerekli: {s.NeedsReview}, " +
             $"PDF okunamadı: {s.PdfUnreadable}, dosya yok ya da özeti uyuşmuyor: {s.MissingFile}, engel satırı: {s.BlockRows}, " +
-            $"öteki satır: {s.OtherRows}, elle düzenlenmiş dosya korundu: {s.EditedFilesKept}")).ConfigureAwait(false);
+            $"öteki satır: {s.OtherRows}, elle düzenlenmiş dosya korundu: {s.EditedFilesKept}, " +
+            $"önceki okuması yarım kalmış (atlandı): {s.Interrupted}")).ConfigureAwait(false);
         await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
             $"Onay bekleyen bülten (toplam): {waiting}. Dosyalar data/private/spk/adaylar/ altında; official_actions'a hiçbir şey yazılmadı."))
             .ConfigureAwait(false);

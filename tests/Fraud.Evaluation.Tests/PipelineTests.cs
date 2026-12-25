@@ -27,7 +27,7 @@ public sealed class PipelineTests
         Assert.True(report.TestControls > 300);
         // Şans: recall ≈ α = 0,10. 300 pozitifte standart sapma ≈ 0,017; ±0,06 (≈ 3,5 sapma) bandı.
         Assert.InRange(report.Recall.Rate!.Value, 0.04, 0.16);
-        Assert.All(report.Strata.Where(s => !s.LinkedToPositive), s => Assert.InRange(s.FalseAlarms.Rate!.Value, 0.05, 0.15));
+        Assert.All(report.Strata.Where(s => !s.LinkedToPositive), s => Assert.InRange((double)s.FalseAlarms.Hits / s.FalseAlarms.Total, 0.05, 0.15));
         Assert.NotNull(report.Recall.ClusterInterval);
         Assert.NotNull(report.Recall.BulletinInterval);
         var text = report.ToText();

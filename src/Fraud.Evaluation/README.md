@@ -16,7 +16,7 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
    - İlk sertifikası bilinmeyen birim iki tarafta da dışarıda kalır.
    - F'den sonraki kontrol yalnızca kilitli pencereye girebilir.
 3. **Eşik** (`Running/Predictor.cs`, `ThresholdSelector`)
-   - Yalnızca ayar bölmesindeki G3 ve G4 kontrollerinden seçilir.
+   - Yalnızca ayar bölmesindeki G4 kontrollerinden seçilir. G3 yalnızca betimleyicidir: ham sayı yazılır, yanlış alarm oranı hesaplanmaz (karar 2026-12-25).
    - Hedef yanlış alarm oranı %1'dir (onaylandı, DECISIONS 2026-11-16).
 4. **Test tahmini**
    - Sinyal yalnızca `AsOfView` görür: `KnownAt <= AsOf < referans`.

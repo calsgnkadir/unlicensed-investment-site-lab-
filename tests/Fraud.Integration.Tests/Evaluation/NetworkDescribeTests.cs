@@ -51,9 +51,10 @@ public sealed class NetworkDescribeTests(PostgresFixture postgres) : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var url = new Uri("https://bulten.example/2026-30");
 
-        // 12 pozitif. 11'inin DNS kaydı karardan önce, 1'ininki karar gününden SONRA (görünmemeli).
-        // Karardan önce: 6'sı AS64500 (CDN dışı), 5'i AS13335 (CDN). İkisi aynı sertifikada.
-        var positives = Enumerable.Range(1, 12).Select(i => Domain("poz-" + Two(i) + ".example")).ToList();
+        // 26 pozitif. 25'inin DNS kaydı karardan önce, 1'ininki karar gününden SONRA (görünmemeli).
+        // Karardan önce: 10'u CDN dışı (5 AS64500, 5 AS64510), 10'u CDN (5 AS13335, 5 AS16509), 5'inin ASN'i bilinmiyor.
+        // Böylece hiçbir hücre ve hiçbir kalan 5'ten küçük değil. İki pozitif aynı sertifikada.
+        var positives = Enumerable.Range(1, 26).Select(i => Domain("poz-" + Two(i) + ".example")).ToList();
         db.Domains.AddRange(positives);
         foreach (var p in positives)
         {
@@ -72,8 +73,8 @@ public sealed class NetworkDescribeTests(PostgresFixture postgres) : IDisposable
 
         for (var i = 0; i < positives.Count; i++)
         {
-            var at = i == 11 ? new DateTimeOffset(DecisionDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddHours(12) : Before;
-            var ip = i < 6 ? "198.51.100.1" : "192.0.2.1";
+            var at = i == 25 ? new DateTimeOffset(DecisionDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddHours(12) : Before;
+            var ip = i switch { < 5 => "198.51.100.1", < 10 => "198.51.100.2", < 15 => "192.0.2.1", < 20 => "192.0.2.2", _ => "203.0.113.9" };
             db.DnsSnapshots.Add(Doh(positives[i].Id, at, "A", new DnsAnswer("A", ip, 300)));
             db.DnsSnapshots.Add(Doh(positives[i].Id, at, "NS", new DnsAnswer("NS", "ns1.saglayici-" + (i % 6) + ".example", 300)));
         }
@@ -86,6 +87,8 @@ public sealed class NetworkDescribeTests(PostgresFixture postgres) : IDisposable
 
         var ripeAt = Before.AddHours(1);
         db.IpAsnSnapshots.Add(new IpAsnSnapshot(IPAddress.Parse("198.51.100.1"), ripeAt, "test-lab", CollectionOutcome.Success, CollectionErrorKind.None, 200, [64500], "198.51.100.0/24", null));
+        db.IpAsnSnapshots.Add(new IpAsnSnapshot(IPAddress.Parse("198.51.100.2"), ripeAt, "test-lab", CollectionOutcome.Success, CollectionErrorKind.None, 200, [64510], "198.51.100.0/24", null));
+        db.IpAsnSnapshots.Add(new IpAsnSnapshot(IPAddress.Parse("192.0.2.2"), ripeAt, "test-lab", CollectionOutcome.Success, CollectionErrorKind.None, 200, [16509], "192.0.2.0/24", null));
         // Kayıttaki işaret boş, ama ASN bugünkü CDN listesinde: Yükleyici yine CDN saymalı.
         db.IpAsnSnapshots.Add(new IpAsnSnapshot(IPAddress.Parse("192.0.2.1"), ripeAt, "test-lab", CollectionOutcome.Success, CollectionErrorKind.None, 200, [13335], "192.0.2.0/24", null));
         db.IpAsnSnapshots.Add(new IpAsnSnapshot(IPAddress.Parse("203.0.113.1"), ripeAt, "test-lab", CollectionOutcome.Success, CollectionErrorKind.None, 200, [64502], "203.0.113.0/24", null));
@@ -115,18 +118,21 @@ public sealed class NetworkDescribeTests(PostgresFixture postgres) : IDisposable
         var text = output.ToString();
 
         Assert.Equal(0, exit);
-        // Görünüm kuralı: Karar günü ölçülen pozitif tabana girmez (12 değil 11).
-        Assert.Contains("Grup Positive: birim=12, taban (DNS kaydı bilinen)=11", text, StringComparison.Ordinal);
+        // Görünüm kuralı: Karar günü ölçülen pozitif tabana girmez (26 değil 25).
+        Assert.Contains("Grup Positive: birim=26, taban (DNS kaydı bilinen)=25", text, StringComparison.Ordinal);
         Assert.Contains("Grup ControlRandom / None: birim=10, taban (DNS kaydı bilinen)=10", text, StringComparison.Ordinal);
-        // Ortak ASN: 6/11 ve 5/11 (ikisinin de tümleyeni en az 5). Kontrolün ASN'i (64502) hiç yazılmaz.
-        Assert.Contains("AS64500 6/11", text, StringComparison.Ordinal);
-        Assert.Contains("AS13335 5/11", text, StringComparison.Ordinal);
+        // Ortak ASN: Her üst satırda iki ağın ikisi de yazılsaydı kalan 0 olurdu; birer tanesi yazılır (eşitlikte küçük numara).
+        // Kontrolün ASN'i (64502) hiç yazılmaz.
+        Assert.Contains("AS64500 5/25", text, StringComparison.Ordinal);
+        Assert.Contains("AS13335 5/25", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("AS64510", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("AS16509", text, StringComparison.Ordinal);
         Assert.DoesNotContain("64502", text, StringComparison.Ordinal);
-        // CDN listesi kayıttaki boş işarete rağmen uygulandı: 5 pozitif yalnız CDN arkasında.
-        Assert.Contains("Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri): 5/11", text, StringComparison.Ordinal);
+        // CDN listesi kayıttaki boş işarete rağmen uygulandı: 10 pozitif yalnız CDN arkasında.
+        Assert.Contains("Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri): 10/25", text, StringComparison.Ordinal);
         Assert.Contains("RIPEstat=1", text, StringComparison.Ordinal);
         // Küme: İki pozitif ortak sertifikayla bağlı; küçük hücre olduğu için sayı yazılmaz.
-        Assert.Contains("Ortak sertifikayla bağlanan pozitif: <5/12", text, StringComparison.Ordinal);
+        Assert.Contains("Ortak sertifikayla bağlanan pozitif: <5/26", text, StringComparison.Ordinal);
         Assert.Contains("bölme değişmedi", text, StringComparison.Ordinal);
         // Hiçbir ad, IP ya da NS sağlayıcısı basılmaz.
         Assert.DoesNotContain(".example", text, StringComparison.Ordinal);

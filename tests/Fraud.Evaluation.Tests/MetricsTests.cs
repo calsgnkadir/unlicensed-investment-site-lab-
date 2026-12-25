@@ -12,7 +12,7 @@ public sealed class MetricsTests
     private static Subject Positive(string id, int bulletin, string? cluster = null) =>
         new(id, SubjectGroup.Positive, Subgroup.PositiveNew, T, new BulletinNumber(2026, bulletin), cluster ?? id);
 
-    private static Subject Control(string id, SubjectGroup group = SubjectGroup.ControlHardNegative, Subgroup subgroup = Subgroup.FrameNeutral, bool linked = false) =>
+    private static Subject Control(string id, SubjectGroup group = SubjectGroup.ControlRandom, Subgroup subgroup = Subgroup.FrameNeutral, bool linked = false) =>
         new(id, group, subgroup, T, null, id, linked);
 
     private static MetricsInput Input(List<Subject> subjects, HashSet<string> alarmed, double? daily = null) => new(
@@ -78,6 +78,69 @@ public sealed class MetricsTests
         Assert.Single(strata, s => s.LinkedToPositive);
         Assert.Contains(strata, s => s.Subgroup == Subgroup.FrameTermConditioned);
         Assert.Contains(strata, s => s.Group == SubjectGroup.ControlCryptoActive);
+    }
+
+    /// <summary>
+    /// DECISIONS 2026-12-25, karar 4: G3'te 100 üye ve 20 alarm olsa bile (oran için yeterli) oran, aralık, precision ve günlük
+    /// alarm üretilmez; ham sayılar durur. Yanındaki G4 tabakası oranını korur.
+    /// </summary>
+    [Fact]
+    public void G3_gets_raw_counts_but_no_rate_even_when_large()
+    {
+        var subjects = Enumerable.Range(0, 20).Select(i => Positive("p" + i, 20 + i)).ToList();
+        subjects.AddRange(Enumerable.Range(0, 100).Select(i => Control("h" + i, SubjectGroup.ControlHardNegative)));
+        subjects.AddRange(Enumerable.Range(0, 100).Select(i => Control("r" + i)));
+        var alarmed = Enumerable.Range(0, 20).SelectMany(i => new[] { "h" + i, "r" + i }).Concat(Enumerable.Range(0, 10).Select(i => "p" + i))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var (_, _, strata, _) = MetricsCalculator.Compute(Input(subjects, alarmed, daily: 5000));
+
+        var g3 = strata.Single(s => s.Group == SubjectGroup.ControlHardNegative);
+        Assert.Equal(new RateResult(20, 100, null, null, null), g3.FalseAlarms);
+        Assert.Null(g3.SamplePrecision);
+        Assert.Null(g3.AdjustedPrecision);
+        Assert.Null(g3.ExpectedDailyFalseAlarms);
+        Assert.Equal("üye=100, alarm=20; " + EvaluationReport.DescriptiveOnlyText, EvaluationReport.FormatStratum(g3, strata));
+
+        var g4 = strata.Single(s => s.Group == SubjectGroup.ControlRandom);
+        Assert.Equal(0.2, g4.FalseAlarms.Rate!.Value, 12);
+        Assert.NotNull(g4.ExpectedDailyFalseAlarms);
+    }
+
+    [Theory]
+    [InlineData(1, 3, "üye=<5, alarm=<5; ")]
+    [InlineData(2, 40, "üye=40, alarm=<5; ")]
+    [InlineData(38, 40, "üye=40, alarm=≥36; ")] // tümleyen (2) da küçük hücredir
+    public void G3_raw_counts_follow_the_small_cell_rule(int hits, int total, string expected)
+    {
+        var g3 = new StratumResult(SubjectGroup.ControlHardNegative, Subgroup.FrameNeutral, false, new RateResult(hits, total, null, null, null), null, null, null);
+
+        Assert.Equal(expected + "oran hesaplanmaz, çünkü grup küçük kaldı (karar 2026-12-25)", EvaluationReport.FormatStratum(g3, [g3]));
+    }
+
+    /// <summary>Uçtan uca: ana raporun ve ablasyonun G3 satırlarında yüzde, aralık ya da precision yok; G4'te var.</summary>
+    [Fact]
+    public void Report_and_ablation_print_no_g3_rate()
+    {
+        var (subjects, observations) = Synthetic.Build(tuningPositives: 300, testPositives: 300, controls: 3000);
+        var config = new EvaluationConfig { TargetFalseAlarmRate = 0.10, BootstrapIterations = 100 };
+        ISignal[] parts = [new Signals.RandomSignal("a"), new Signals.RandomSignal("b")];
+
+        var report = EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, parts[0], now: Synthetic.Now).ToText();
+        var ablation = Ablation.ToText(Ablation.Run(config, subjects, observations, parts, Synthetic.Now));
+
+        foreach (var text in new[] { report, ablation })
+        {
+            var g3 = text.Split('\n').Where(l => l.Contains(nameof(SubjectGroup.ControlHardNegative), StringComparison.Ordinal) && l.Contains("üye=", StringComparison.Ordinal)).ToList();
+            Assert.NotEmpty(g3);
+            Assert.All(g3, l =>
+            {
+                Assert.EndsWith(EvaluationReport.DescriptiveOnlyText, l.TrimEnd(), StringComparison.Ordinal);
+                Assert.DoesNotContain("%", l, StringComparison.Ordinal);
+                Assert.DoesNotContain("yanlış alarm", l, StringComparison.Ordinal);
+            });
+            Assert.Contains(text.Split('\n'), l => l.Contains(nameof(SubjectGroup.ControlRandom), StringComparison.Ordinal) && l.Contains('%', StringComparison.Ordinal));
+        }
     }
 
     [Fact]

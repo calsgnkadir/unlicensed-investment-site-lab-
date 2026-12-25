@@ -87,7 +87,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
 
         var certificates = await db.CertificateDomains
             .Where(cd => domainIds.Contains(cd.DomainId))
-            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt })
+            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var archives = await db.ArchiveSnapshots
             .Where(a => domainIds.Contains(a.DomainId))
@@ -102,9 +102,19 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         // Value = verilişin kimliği (DECISIONS 2026-11-21): (yayıncı, seri numarası) çifti. Ön sertifika ile son sertifika crt.sh'te
         // iki ayrı kayıttır ama aynı verilişi anlatır; aynı seri ve yayıncıyı taşırlar, patlama sinyali onları bir kez sayar. Aynı
         // sertifika birden çok domains satırına bağlıysa da tek sayılır. Değer özettir: yayıncı metni gözleme girmez.
-        observations.AddRange(certificates.Select(c => new Observation(
-            IdOf(nameOfDomainId[c.DomainId]), ObservationKinds.Certificate, KnownAtPolicy.Certificate(c.NotBefore, c.ObservedAt, prospective), c.ObservedAt,
-            IssuanceId(c.IssuerName, c.SerialNumber))));
+        // Ad sayısı (DECISIONS 2026-12-25, karar 2): aynı verilişin bütün satırlarındaki adların birleşimi. Birleşim gerekli, çünkü ön
+        // ve son sertifika ayrı satırdır ve her satır yalnızca sorguladığımız alan adlarına uyan adları taşır. Bu yüzden sayı ALT
+        // SINIRDIR (Observation.NameCount). Hiç ad yoksa 0 değil null: "bilinmiyor". Adların kendisi gözleme girmez.
+        var nameCountOf = certificates
+            .GroupBy(c => IssuanceId(c.IssuerName, c.SerialNumber), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.SelectMany(c => c.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count(), StringComparer.Ordinal);
+        observations.AddRange(certificates.Select(c =>
+        {
+            var issuance = IssuanceId(c.IssuerName, c.SerialNumber);
+            return new Observation(
+                IdOf(nameOfDomainId[c.DomainId]), ObservationKinds.Certificate, KnownAtPolicy.Certificate(c.NotBefore, c.ObservedAt, prospective),
+                c.ObservedAt, issuance, nameCountOf[issuance] is > 0 and var count ? count : null);
+        }));
         observations.AddRange(archives.Select(a => new Observation(
             IdOf(nameOfDomainId[a.DomainId]), ObservationKinds.Archive,
             KnownAtPolicy.Archive(a.CapturedAt, a.ObservedAt, archiveDelay, prospective), a.ObservedAt)));

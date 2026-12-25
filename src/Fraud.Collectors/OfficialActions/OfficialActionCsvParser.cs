@@ -14,6 +14,7 @@ namespace Fraud.Collectors.OfficialActions;
 /// kullanıcı bilgisi veya tablo formülü önekleri (<c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>) taşıyabilir.
 /// Ham metin gerekiyorsa kaynak bültene bakılır.
 /// </param>
+/// <param name="PdfSha256">Aday dosyasındaki <c>pdf_sha256</c>: satırın okunduğu PDF. Sütun yoksa <c>null</c>, hücre boşsa boş metin.</param>
 public sealed record OfficialActionRow(
     int RowNumber,
     NormalizedDomain Domain,
@@ -21,7 +22,8 @@ public sealed record OfficialActionRow(
     string BulletinNumber,
     DateOnly DecisionDate,
     OfficialActionCategory Category,
-    Uri SourceUrl);
+    Uri SourceUrl,
+    string? PdfSha256 = null);
 
 public enum RowRejectionReason
 {
@@ -43,12 +45,19 @@ public enum RowRejectionReason
 
     /// <summary>Aday dosyasında <c>onay</c> sütunu boş ya da "evet"/"hayır" dışında. Her satıra karar verilmeli.</summary>
     NotReviewed,
+
+    /// <summary><c>tur</c> sütunu olan dosyada tür boş.</summary>
+    MissingKind,
+
+    /// <summary>Aday satırı, bültenin veritabanındaki güncel PDF'sinden okunmamış. Yeni aday dosyası onaylanmalı.</summary>
+    OutdatedPdf,
 }
 
 /// <summary>
 /// Reddedilen satır. Alan adı bilerek tutulmaz; rapor ve log yalnızca satır numarası ve nedeni gösterir.
 /// </summary>
-public sealed record RowRejection(int RowNumber, RowRejectionReason Reason, string Detail);
+/// <param name="BulletinNumber">Satırdaki bülten numarası; boş ya da geçersizse <c>null</c>. Bu bülten "içe aktarıldı" sayılmaz.</param>
+public sealed record RowRejection(int RowNumber, RowRejectionReason Reason, string Detail, string? BulletinNumber = null);
 
 /// <param name="SkippedNotApproved">Aday dosyasında "hayır" diye işaretlenmiş satırlar (bilerek yüklenmez).</param>
 /// <param name="SkippedNotBlock">Aday dosyasında türü "engel" olmayan satırlar (platform, liste dışı, düzeltme şüphesi). Hiç yüklenmez.</param>
@@ -56,7 +65,11 @@ public sealed record OfficialActionCsvParseResult(
     IReadOnlyList<OfficialActionRow> Rows,
     IReadOnlyList<RowRejection> Rejections,
     int SkippedNotApproved = 0,
-    int SkippedNotBlock = 0);
+    int SkippedNotBlock = 0)
+{
+    /// <summary>Dosya toplayıcının aday dosyası mı (<c>onay</c> sütunu var). Aşama 0 dosyasında yoktur.</summary>
+    public bool IsCandidateFile { get; init; }
+}
 
 /// <summary>
 /// Aşama 0 CSV dosyasını (ROADMAP 2.1) okur. Zorunlu sütunlar: alan_adi, bulten_no, karar_tarihi,
@@ -68,6 +81,7 @@ public sealed record OfficialActionCsvParseResult(
 /// "evet" yazan satırlar yüklenir; "hayır" sayılıp atlanır; boş ya da başka bir değer reddedilir (her satıra insan karar
 /// vermeli). <c>tur</c> sütunu varsa yalnızca "engel" satırları yüklenebilir; ötekiler onaydan bağımsız olarak hiç yüklenmez.
 /// Toplayıcı "evet" yazmaz, yani aday dosyası olduğu gibi verilirse hiçbir satır yüklenmez.
+/// Aday dosyasına özgü bir sütun varken <c>onay</c> yoksa dosya bütünüyle reddedilir: Sütun silinmiş ya da adı bozulmuştur (B3).
 /// </remarks>
 public sealed partial class OfficialActionCsvParser(
     IDomainNameNormalizer normalizer,
@@ -78,6 +92,9 @@ public sealed partial class OfficialActionCsvParser(
 
     public static readonly IReadOnlyList<string> RequiredHeaders =
         ["alan_adi", "bulten_no", "karar_tarihi", "kategori", "kaynak_url"];
+
+    /// <summary>Yalnızca toplayıcının aday dosyasında bulunan sütunlar. Aşama 0 dosyasında hiçbiri yoktur.</summary>
+    private static readonly string[] CandidateOnlyHeaders = ["tur", "listede_gecen", "inceleme", "pdf_sha256"];
 
     public OfficialActionCsvParseResult Parse(TextReader reader)
     {
@@ -109,6 +126,11 @@ public sealed partial class OfficialActionCsvParser(
         var rejections = new List<RowRejection>();
         var hasApproval = headers.Contains("onay");
         var hasKind = headers.Contains("tur");
+        if (!hasApproval && CandidateOnlyHeaders.Any(headers.Contains))
+        {
+            throw new InvalidDataException("Aday dosyasında onay sütunu yok. Onaysız aday yüklenmez.");
+        }
+
         int notApproved = 0, notBlock = 0;
 
         while (csv.Read())
@@ -137,15 +159,24 @@ public sealed partial class OfficialActionCsvParser(
                         notApproved++;
                         continue;
                     default:
-                        rejections.Add(new RowRejection(rowNumber, RowRejectionReason.NotReviewed, "onay sütunu evet ya da hayır olmalı"));
+                        rejections.Add(new RowRejection(rowNumber, RowRejectionReason.NotReviewed, "onay sütunu evet ya da hayır olmalı",
+                            ValidBulletinNumber(csv.GetField("bulten_no"))));
                         continue;
                 }
+            }
+
+            if (hasKind && string.IsNullOrWhiteSpace(csv.GetField("tur")))
+            {
+                rejections.Add(new RowRejection(rowNumber, RowRejectionReason.MissingKind, "tur boş", ValidBulletinNumber(csv.GetField("bulten_no"))));
+                continue;
             }
 
             var outcome = ParseRow(rowNumber, name => csv.GetField(name));
             if (outcome.Row is not null)
             {
-                rows.Add(outcome.Row);
+                rows.Add(headers.Contains("pdf_sha256")
+                    ? outcome.Row with { PdfSha256 = csv.TryGetField<string>("pdf_sha256", out var sha) ? sha?.Trim() ?? string.Empty : string.Empty }
+                    : outcome.Row);
             }
             else if (outcome.Rejection is not null)
             {
@@ -153,7 +184,7 @@ public sealed partial class OfficialActionCsvParser(
             }
         }
 
-        return new OfficialActionCsvParseResult(rows, rejections, notApproved, notBlock);
+        return new OfficialActionCsvParseResult(rows, rejections, notApproved, notBlock) { IsCandidateFile = hasApproval };
     }
 
     private (OfficialActionRow? Row, RowRejection? Rejection) ParseRow(int rowNumber, Func<string, string?> field)
@@ -171,7 +202,7 @@ public sealed partial class OfficialActionCsvParser(
             return (null, null);
         }
 
-        RowRejection Reject(RowRejectionReason reason, string detail) => new(rowNumber, reason, detail);
+        RowRejection Reject(RowRejectionReason reason, string detail) => new(rowNumber, reason, detail, ValidBulletinNumber(bulletin));
 
         if (string.IsNullOrEmpty(rawDomain))
         {
@@ -244,6 +275,9 @@ public sealed partial class OfficialActionCsvParser(
 
         return (new OfficialActionRow(rowNumber, domain, domain.Host, bulletin, date, category.Value, url), null);
     }
+
+    private static string? ValidBulletinNumber(string? value) =>
+        value?.Trim() is { } number && BulletinNumberPattern().IsMatch(number) ? number : null;
 
     private bool IsAllowedSourceHost(string host)
     {

@@ -295,26 +295,162 @@ public sealed class SpkCollectorTests(PostgresFixture postgres) : IDisposable
         const string url = "https://spk.gov.tr/data/a/2026-80.pdf";
         var csv = $"""
             {header}
-            evet,engel,onayli.example,onayli.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,
-            hayır,engel,reddedilen.example,reddedilen.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,
-            evet,platform,magaza.example,magaza.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,
-            evet,bolum_disi,tablo.example,tablo.example,2026/80,,,{url},3,,,2026-12-25T06:00:00Z,hayır,OutsideAddresses
-            ,engel,bakilmamis.example,bakilmamis.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,
+            evet,engel,onayli.example,onayli.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,,{ShaA}
+            hayır,engel,reddedilen.example,reddedilen.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,,{ShaA}
+            evet,platform,magaza.example,magaza.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,,{ShaA}
+            evet,bolum_disi,tablo.example,tablo.example,2026/80,,,{url},3,,,2026-12-25T06:00:00Z,hayır,OutsideAddresses,{ShaA}
+            ,engel,bakilmamis.example,bakilmamis.example,2026/80,2026-11-13,diğer,{url},2,99/3,,2026-12-25T06:00:00Z,hayır,,{ShaA}
             """;
 
         var report = await Import(db, csv, ct);
 
-        Assert.Equal((1, 1, 2, 1), (report.Inserted, report.SkippedNotApproved, report.SkippedNotBlock, report.BulletinsMarkedImported));
+        Assert.Equal((1, 1, 2, 0), (report.Inserted, report.SkippedNotApproved, report.SkippedNotBlock, report.BulletinsMarkedImported));
         Assert.Equal((6, RowRejectionReason.NotReviewed), (report.Rejections.Single().RowNumber, report.Rejections.Single().Reason));
         db.ChangeTracker.Clear();
         var action = await db.OfficialActions.Include(a => a.Domain).SingleAsync(ct);
         Assert.Equal(("onayli.example", "2026/80", new DateOnly(2026, 11, 13)), (action.Domain.Host, action.BulletinNumber, action.DecisionDate));
-        Assert.Equal(SpkBulletinStatus.Imported, (await db.SpkBulletins.SingleAsync(ct)).Status);
+        // Bakılmamış satır var: bülten bekleyenler arasında kalır (THREAT_MODEL B4).
+        Assert.Equal(SpkBulletinStatus.Downloaded, (await db.SpkBulletins.SingleAsync(ct)).Status);
 
-        // Aynı dosya ikinci kez: hiçbir şey eklenmez.
-        var again = await Import(db, csv, ct);
-        Assert.Equal((0, 1), (again.Inserted, again.AlreadyPresent));
+        // Son satıra da karar verildi: hiçbir şey eklenmez, bülten artık "içe aktarıldı".
+        var again = await Import(db, csv.Replace("\n,engel,", "\nhayır,engel,", StringComparison.Ordinal), ct);
+        Assert.Equal((0, 1, 1), (again.Inserted, again.AlreadyPresent, again.BulletinsMarkedImported));
+        db.ChangeTracker.Clear();
+        Assert.Equal(SpkBulletinStatus.Imported, (await db.SpkBulletins.SingleAsync(ct)).Status);
         Assert.Equal(1, await db.OfficialActions.CountAsync(ct));
+    }
+
+    private static readonly string ShaA = SpkCandidateFile.Sha256(PdfA);
+
+    private static string ApprovedCsv(string sha, string date = "2026-11-13", string number = "2026/80") => $"""
+        {string.Join(',', SpkCandidateFile.Columns)}
+        evet,engel,onayli.example,onayli.example,{number},{date},diğer,https://spk.gov.tr/data/a/2026-80.pdf,2,99/3,,2026-12-25T06:00:00Z,hayır,,{sha}
+        """;
+
+    /// <summary>Hücre boşsa da uyuşmuyor sayılır: Özet silinerek denetim atlatılamaz.</summary>
+    [Theory]
+    [InlineData("0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("")]
+    public async Task Rows_read_from_another_pdf_version_are_rejected(string sha)
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDownloadedAsync(db, 2026, 80, PdfA, ct);
+
+        var report = await Import(db, ApprovedCsv(sha), ct);
+
+        Assert.Equal((0, 0, RowRejectionReason.OutdatedPdf), (report.Inserted, report.BulletinsMarkedImported, report.Rejections.Single().Reason));
+        Assert.Equal(0, await db.OfficialActions.CountAsync(ct));
+        db.ChangeTracker.Clear();
+        Assert.Equal(SpkBulletinStatus.Downloaded, (await db.SpkBulletins.SingleAsync(ct)).Status);
+        Assert.Equal(1, (await Import(db, ApprovedCsv(ShaA), ct)).BulletinsMarkedImported); // güncel özetle yüklenir
+    }
+
+    [Fact]
+    public async Task A_conflicting_row_keeps_the_bulletin_open()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var bulletin = await SeedDownloadedAsync(db, 2026, 80, PdfA, ct);
+        await Import(db, ApprovedCsv(ShaA), ct);
+        bulletin.RecordExtraction("2026/80", new DateOnly(2026, 11, 13), 1, 1, SpkReviewReasons.None, true, null, Day1); // yeniden incelemeye açıldı
+        await db.SaveChangesAsync(ct);
+
+        var ikinci = ApprovedCsv(ShaA, date: "2026-11-14") + "\n" + ApprovedCsv(ShaA).Split('\n')[1].Replace("onayli", "yeni", StringComparison.Ordinal);
+        var report = await Import(db, ikinci, ct);
+
+        Assert.Equal((1, 1, 0), (report.Conflicts.Count, report.Inserted, report.BulletinsMarkedImported));
+        db.ChangeTracker.Clear();
+        Assert.Equal(SpkBulletinStatus.Candidates, (await db.SpkBulletins.SingleAsync(ct)).Status);
+    }
+
+    [Fact]
+    public async Task Old_candidate_file_without_the_hash_column_loads_only_if_the_pdf_never_changed()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var bulletin = await SeedDownloadedAsync(db, 2026, 80, PdfA, ct);
+        var old = string.Join('\n', ApprovedCsv(ShaA).Split('\n').Select(l => l.TrimEnd()[..l.TrimEnd().LastIndexOf(',')]));
+
+        bulletin.RecordDownload(SpkCandidateFile.Sha256(PdfB), PdfB.Length, null, null, Day1);
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(RowRejectionReason.OutdatedPdf, (await Import(db, old, ct)).Rejections.Single().Reason);
+
+        await db.Database.ExecuteSqlRawAsync("UPDATE spk_bulletins SET content_changed_at = NULL", ct);
+        db.ChangeTracker.Clear();
+        var loaded = await Import(db, old, ct);
+        Assert.Equal((1, 1), (loaded.Inserted, loaded.BulletinsMarkedImported));
+    }
+
+    [Fact]
+    public async Task A_bulletin_that_crashes_extraction_does_not_block_the_next_one()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDownloadedAsync(db, 2026, 1, PdfA, ct);
+        await SeedDownloadedAsync(db, 2026, 2, PdfB, ct);
+        // Süreç ölümünün yerine: Okuyucu yakalanmayan bir istisna atar ve bağlam bırakılır.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Extract(db, new ThrowingPdfReader(new InvalidOperationException("okuma sırasında durdu"))).RunAsync(ct));
+        db.ChangeTracker.Clear();
+
+        var reader = new FakePdfReader(SpkParsingTests.FirstPage("2026/2", "15/01/2026"));
+        var second = await Extract(db, reader).RunAsync(ct);
+
+        Assert.Equal((2, 1, 1), (second.Processed, second.Interrupted, reader.Reads)); // 2026/1 açılmadı, 2026/2 okundu
+        db.ChangeTracker.Clear();
+        var first = await db.SpkBulletins.SingleAsync(b => b.Sequence == 1, ct);
+        Assert.Equal((SpkBulletinStatus.NeedsReview, SpkReviewReasons.ExtractionInterrupted), (first.Status, first.ReviewReasons));
+        Assert.Equal(SpkBulletinStatus.NoBlock, (await db.SpkBulletins.SingleAsync(b => b.Sequence == 2, ct)).Status);
+        Assert.Equal(0, (await Extract(db, reader).RunAsync(ct)).Processed);
+    }
+
+    [Fact]
+    public async Task A_cancelled_extraction_is_retried_not_sent_to_review()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDownloadedAsync(db, 2026, 1, PdfA, ct);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Extract(db, new ThrowingPdfReader(new OperationCanceledException())).RunAsync(ct));
+        db.ChangeTracker.Clear();
+
+        var again = await Extract(db, new FakePdfReader(SpkParsingTests.FirstPage("2026/1", "15/01/2026"))).RunAsync(ct);
+
+        Assert.Equal((1, 0, 1), (again.Processed, again.Interrupted, again.NoBlock));
+    }
+
+    [Fact]
+    public async Task An_overlong_listing_url_or_etag_does_not_drop_the_other_bulletins()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var fetcher = new FakeFetcher()
+            .On(Options.ListUrl(2026, 1), Html(Listing(
+                ("/data/" + new string('a', 600) + "/2026-3.pdf", ""), ("/data/a/2026-2.pdf", ""), ("/data/a/2026-1.pdf", ""))))
+            .On(Options.ListUrl(2026, 2), Status(404))
+            .On("https://spk.gov.tr/data/a/2026-1.pdf", Pdf(PdfA, "\"" + new string('e', 300) + "\""))
+            .On("https://spk.gov.tr/data/a/2026-2.pdf", Pdf(PdfB, "\"v1\""));
+
+        var summary = await Fetcher(db, fetcher, new FakeTimeProvider(Day1)).RunAsync(2026, false, ct);
+
+        Assert.Equal((2, 2, 1), (summary.New, summary.Downloaded, summary.OverlongLinks));
+        db.ChangeTracker.Clear();
+        Assert.Null((await db.SpkBulletins.SingleAsync(b => b.Sequence == 1, ct)).ETag);
+        Assert.Equal("\"v1\"", (await db.SpkBulletins.SingleAsync(b => b.Sequence == 2, ct)).ETag);
+    }
+
+    [Fact]
+    public async Task A_listing_over_the_limit_is_an_error_and_stores_nothing()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var rows = Enumerable.Repeat(("/data/a/2026-1.pdf", ""), SpkListingParser.MaxPdfLinks + 1).ToArray();
+
+        var summary = await Fetcher(db, new FakeFetcher().On(Options.ListUrl(2026, 1), Html(Listing(rows))), new FakeTimeProvider(Day1)).RunAsync(2026, false, ct);
+
+        Assert.True(summary.StoppedEarly);
+        Assert.Contains("sınır", summary.Problem, StringComparison.Ordinal);
+        Assert.Equal(CollectionErrorKind.InvalidResponse, (await db.CollectionLog.SingleAsync(ct)).ErrorKind);
+        Assert.Equal(0, await db.SpkBulletins.CountAsync(ct));
     }
 
     [Fact]
@@ -462,6 +598,11 @@ public sealed class SpkCollectorTests(PostgresFixture postgres) : IDisposable
                 ? Task.FromResult(r)
                 : throw new InvalidOperationException("Kayıtlı olmayan istek: " + request.Url);
         }
+    }
+
+    private sealed class ThrowingPdfReader(Exception error) : IPdfTextReader
+    {
+        public Task<PdfTextResult> ReadAsync(byte[] pdf, CancellationToken cancellationToken) => throw error;
     }
 
     private sealed class FakePdfReader(string? page = null, PdfReadError error = PdfReadError.None) : IPdfTextReader
