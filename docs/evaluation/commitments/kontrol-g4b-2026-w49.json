@@ -1,0 +1,8 @@
+{
+  "Version": 1,
+  "CreatedAt": "2026-12-25T18:25:45.9614348+00:00",
+  "Count": 46,
+  "Root": "cb3bf39ec3015d6376c08263761580529a6edef8ef8a7ce036e93ea222ff11de",
+  "Previous": null,
+  "LeafRule": "c = SHA-256(salt32 || UTF-8(record)); leaf = SHA-256(0x00 || c); node = SHA-256(0x01 || left || right); RFC 6962 tree; leaves ordered by c ascending"
+}

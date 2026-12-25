@@ -498,6 +498,11 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
 
 ## Değişiklik kaydı
 
+- 2026-12-25 (hafta 2026-W49 kurulum sonucu, sinyal sonucu görülmeden; kurulum haftanın tarihlerine göre seçer):
+  - **G3 W49:** 0 alan adı seçildi, taahhüt oluşmadı. 600 crt.sh sorgusu, 181 hata (E20, %30; 19'u 5xx, 162'si diğer), 354 yeni değil, 65 crt.sh kaydı yok. Pozitifle çakışan (E01): K'da 9. Başka grupta (E02): K'da 3, N'de 1.
+  - **G4b W49:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w49.json`. 600 sorgu, 220 hata (E20, %37; 31'i 5xx, 189'u diğer), 64 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 66, Old'da 204.
+  - **Karar (Kadircan, 2026-12-25, sonuç görülmeden):** G3 yalnızca betimleyicidir. Yanlış alarm oranı hesaplanmaz. Ham sayılar ve grubun neden küçük kaldığı yazılır. Ana yanlış alarm ölçüsü G4'ten gelir.
+
 - 2026-12-25 (hafta 2026-W48 kurulum sonucu, sinyal sonucu görülmeden; kurulum haftanın tarihlerine göre seçer, geç kurulması seçimi değiştirmez):
   - **G3 W48:** 0 alan adı seçildi, taahhüt oluşmadı (boş seçimde taahhüt yazılmaz). 600 crt.sh sorgusu, 280 hata (E20, %47), 289 yeni değil, 31 crt.sh kaydı yok. Pozitifle çakışan (E01): K'da 5. Başka grupta (E02): K'da 3.
   - **G4b W48:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w48.json`. 600 sorgu, 206 hata (E20), 49 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 83, Old'da 216.
