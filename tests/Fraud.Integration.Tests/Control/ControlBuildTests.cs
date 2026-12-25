@@ -493,6 +493,76 @@ public sealed class ControlBuildTests(PostgresFixture postgres) : IDisposable
         AssertNoNames(output.ToString(), "hafta-");
     }
 
+    /// <summary>
+    /// DECISIONS 2026-12-25 madde 3: E20 türlere bölünür (zaman aşımı / 429 / 5xx / diğer). Yalnızca sayım: Hatalı adlar eskisi
+    /// gibi atlanır, E20 toplamı aynı kalır, türlerin toplamı E20'ye eşittir.
+    /// </summary>
+    [Fact]
+    public async Task Weekly_build_splits_E20_by_error_kind_without_changing_selection()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedNeutralWeekAsync(db, new DateTimeOffset(2026, 11, 18, 10, 0, 0, TimeSpan.Zero), ct);
+        // hafta-0..3 dört farklı hata türü, hafta-4 başarılı (eski sertifika: G4b'nin "eski" kotasına girer).
+        Task<FirstCertificateLookup> Lookup(string name, CancellationToken token)
+        {
+            var n = int.Parse(name.Split('.')[0].Split('-')[^1], CultureInfo.InvariantCulture);
+            return Task.FromResult(n switch
+            {
+                0 => new FirstCertificateLookup(null, true, CollectionErrorKind.Timeout),
+                1 => new FirstCertificateLookup(null, true, CollectionErrorKind.RateLimited),
+                2 => new FirstCertificateLookup(null, true, CollectionErrorKind.ServerError),
+                3 => new FirstCertificateLookup(null, true, CollectionErrorKind.NetworkError),
+                _ => new FirstCertificateLookup(new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), false),
+            });
+        }
+
+        using var output = new StringWriter();
+        Assert.Equal(0, await ControlCommands.BuildWeeklyAsync(Context(db, output, firstCertificate: Lookup), ControlGroup.G4b, "2026-W47", 600, ct));
+
+        var text = output.ToString();
+        Assert.Contains("  E20_kaynak_hatasi=4", text, StringComparison.Ordinal);
+        Assert.Contains("  " + E20Kinds.Timeout + "=1", text, StringComparison.Ordinal);
+        Assert.Contains("  " + E20Kinds.RateLimited + "=1", text, StringComparison.Ordinal);
+        Assert.Contains("  " + E20Kinds.ServerError + "=1", text, StringComparison.Ordinal);
+        Assert.Contains("  " + E20Kinds.Other + "=1", text, StringComparison.Ordinal);
+        // Seçim değişmedi: Hatalı dört ad atlandı, yalnızca başarılı ad üye oldu.
+        Assert.Equal(1, await db.ControlMembers.CountAsync(ct));
+        AssertNoNames(text, "hafta-");
+    }
+
+    [Fact]
+    public void E20_kinds_map_as_documented_and_are_four_distinct_boxes()
+    {
+        Assert.Equal(E20Kinds.Timeout, E20Kinds.Of(CollectionErrorKind.Timeout));
+        Assert.Equal(E20Kinds.RateLimited, E20Kinds.Of(CollectionErrorKind.RateLimited));
+        Assert.Equal(E20Kinds.ServerError, E20Kinds.Of(CollectionErrorKind.ServerError));
+        Assert.All(
+            new[] { CollectionErrorKind.NetworkError, CollectionErrorKind.ClientError, CollectionErrorKind.InvalidResponse,
+                CollectionErrorKind.ResponseTooLarge, CollectionErrorKind.Unexpected, CollectionErrorKind.None },
+            k => Assert.Equal(E20Kinds.Other, E20Kinds.Of(k)));
+        Assert.Equal(4, E20Kinds.All.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Production_first_certificate_lookup_carries_the_crtsh_error_kind()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var lookup = ControlCommands.CrtShFirstCertificate(new FailingCrtSh(CollectionErrorKind.RateLimited));
+
+        var result = await lookup("ornek.example", ct);
+
+        Assert.True(result.Failed);
+        Assert.Null(result.FirstNotBefore);
+        Assert.Equal(CollectionErrorKind.RateLimited, result.ErrorKind);
+    }
+
+    private sealed class FailingCrtSh(CollectionErrorKind kind) : Fraud.Collectors.CrtSh.ICrtShClient
+    {
+        public Task<SourceResult<Fraud.Collectors.CrtSh.CrtShCertificate>> SearchAsync(string host, CancellationToken cancellationToken) =>
+            Task.FromResult(SourceResult.Failed<Fraud.Collectors.CrtSh.CrtShCertificate>(kind, kind == CollectionErrorKind.RateLimited ? 429 : null, 3));
+    }
+
     [Fact]
     public void Group_target_metric_carries_only_the_two_fixed_group_labels()
     {

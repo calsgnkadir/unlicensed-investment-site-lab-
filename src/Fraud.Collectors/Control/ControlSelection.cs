@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Fraud.Domain.Collection;
 using Fraud.Domain.DomainNames;
 
 namespace Fraud.Collectors.Control;
@@ -204,4 +205,36 @@ public sealed class ControlEligibility(
 }
 
 /// <summary>Bir ilk-sertifika sorgusunun sonucu (seçim sırasında crt.sh'ten).</summary>
-public readonly record struct FirstCertificateLookup(DateTimeOffset? FirstNotBefore, bool Failed);
+/// <param name="ErrorKind">Hata türü (yalnızca <paramref name="Failed"/> ise anlamlı). Seçimi DEĞİŞTİRMEZ; yalnızca E20'nin
+/// türlere bölünmüş sayısı için (<see cref="E20Kinds"/>).</param>
+public readonly record struct FirstCertificateLookup(
+    DateTimeOffset? FirstNotBefore, bool Failed, CollectionErrorKind ErrorKind = CollectionErrorKind.None);
+
+/// <summary>
+/// E20 (kaynak hatası) sayısının türlere bölünmesi (DECISIONS 2026-12-25 madde 3). Kurulumlarda crt.sh hata oranı %36–47
+/// görüldü; tek bir E20 sayısı bunun zaman aşımı mı, hız sınırı mı, sunucu hatası mı olduğunu söylemiyordu.
+/// </summary>
+/// <remarks>
+/// <para>Yalnızca sayım: Hangi adın seçildiği değişmez. Hatalı ad eskisi gibi atlanır ve E20 toplamı aynı kalır.</para>
+/// <para>Tür, tekrar denemelerden sonraki SON denemenin türüdür (<c>PoliteHttpClient</c> sonucu). Önce 429 sonra zaman aşımı
+/// alan sorgu "zaman aşımı" sayılır. HTTP 408 zaman aşımıdır (enum tanımı). Ağ hatası, 4xx, bozuk cevap ve öteki türler
+/// "diğer"dedir. Dört kutunun toplamı E20 toplamına eşittir.</para>
+/// </remarks>
+public static class E20Kinds
+{
+    public const string Timeout = "E20_tur_zaman_asimi";
+    public const string RateLimited = "E20_tur_429";
+    public const string ServerError = "E20_tur_5xx";
+    public const string Other = "E20_tur_diger";
+
+    /// <summary>Dört kutunun hepsi. Kurulum çıktısında hata olmasa da 0 ile yazılır; okuyan kutuyu aramak zorunda kalmaz.</summary>
+    public static IReadOnlyList<string> All { get; } = [Timeout, RateLimited, ServerError, Other];
+
+    public static string Of(CollectionErrorKind kind) => kind switch
+    {
+        CollectionErrorKind.Timeout => Timeout,
+        CollectionErrorKind.RateLimited => RateLimited,
+        CollectionErrorKind.ServerError => ServerError,
+        _ => Other,
+    };
+}

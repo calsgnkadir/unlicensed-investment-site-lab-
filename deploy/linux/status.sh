@@ -11,8 +11,13 @@
 #             3 = bir konteyner çalışmıyor veya sağlıksız
 #           Birden fazla sorun varsa öncelik 2 > 3 > 1 (uyarı hattı kör ise diğer sonuçlara güvenilmez); özet satırı
 #           hepsini yazar. Alan adı ve IP basmaz.
-#           Kontrol kurulumu çalışırken (tools servisinin "run" konteyneri açık) durdurulmuş network servisi beklenir
-#           (crt.sh kilidi, README "Kurma sırası"). Bu durum 3 sayılmaz; özet "bilgi:" diye yazar, kod değişmez.
+#           Kontrol kurulumu çalışırken (tools konteyneri bir control-build-* ya da control-g3a-trial komutu çalıştırıyor)
+#           durdurulmuş network servisi 3 sayılmaz; özet "bilgi:" diye yazar, kod değişmez. 2026-12-25'ten beri kurulum
+#           network'ü durdurmayı GEREKTİRMEZ (crt.sh kilidini bekler); bu istisna yalnızca eski alışkanlıkla durdurulmuş servis içindir.
+#           ./status.sh --ensure-network
+#             network durmuşsa (exited/created) ve kontrol kurulumu çalışmıyorsa "docker compose start network" çalıştırır.
+#             systemd zamanlayıcısı 15 dakikada bir çağırır (systemd/fraud-lab-network-guard.*). Kurulum çalışıyorsa dokunmaz.
+#             Çıkış: 0 = çalışıyordu, yeniden başlatıldı ya da kurulum sürüyor; 1 = başlatılamadı; 3 = network konteyneri yok.
 # Ayar: AVG_TILE_KB  İndirilen veri tahmini için ortalama veri tile'ı boyutu (KB).
 #                    Varsayılan 175: ölçülen ~7 GB / ~40 bin tile. Kendi ölçümünüzle değiştirin.
 
@@ -33,8 +38,9 @@ compose() { docker compose -f "$COMPOSE_FILE" -f "$MONITORING_FILE" --env-file "
 mode="full"
 case "${1:-}" in
     --check) mode="check" ;;
+    --ensure-network) mode="ensure-network" ;;
     "") ;;
-    *) fail "Kullanım: ./status.sh [--check]" ;;
+    *) fail "Kullanım: ./status.sh [--check | --ensure-network]" ;;
 esac
 
 grafana_port() {
@@ -93,15 +99,64 @@ unhealthy_services() {
     done
 }
 
-# Bir kontrol kurulumu (tools servisinin "run --rm" konteyneri) şu an çalışıyor mu? Proje adı, bu projenin herhangi bir
-# konteynerinin etiketinden okunur; başka bir compose projesinin tools konteyneri sayılmaz. Anlaşılamazsa "hayır" (eski davranış).
-tools_running() {
-    local project
+# Bir kontrol kurulumu şu an çalışıyor mu? Yalnızca bu projenin, çalışan tools konteynerlerinden komutu control-build-* ya da
+# control-g3a-trial olanlar sayılır. Aynı serviste net-describe, eval-run gibi başka bir komut açıksa kurulum sayılmaz (2026-12-25).
+# Komut, konteynerin Config.Cmd alanının ilk sözcüğüdür (giriş noktası fraud-tools, komut "run --rm tools <komut> ..." ile gelir).
+# Proje adı, bu projenin herhangi bir konteynerinin etiketinden okunur; başka bir compose projesinin konteyneri sayılmaz.
+# Anlaşılamazsa "hayır".
+control_build_running() {
+    local project id cmd
     project="$({ compose ps -q --all 2>/dev/null || true; } | head -n 1 \
         | xargs -r docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
     [ -n "$project" ] || return 1
-    [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
-        --filter "label=com.docker.compose.service=tools" --filter "status=running" 2>/dev/null || true)" ]
+    for id in $(docker ps -q --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=tools" --filter "status=running" 2>/dev/null || true); do
+        cmd="$(docker inspect --format '{{range .Config.Cmd}}{{.}} {{end}}' "$id" 2>/dev/null || true)"
+        case "${cmd%% *}" in
+            control-build-* | control-g3a-trial) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# network servisinin durumu ("running", "exited", "created" ...). Konteyner yoksa boş.
+network_state() {
+    { compose ps --all --format '{{.Service}} {{.State}}' 2>/dev/null || true; } | awk '$1 == "network" { print $2; exit }'
+}
+
+# Güvenlik ağı (2026-12-25): network bir kez elle durdurulup unutulursa DNS ölçümü haftalarca durur. restart politikası
+# ("unless-stopped") elle durdurulmuş konteyneri bilerek yeniden başlatmaz; bu yüzden ayrı ve küçük bir denetim var.
+# Kurulum çalışıyorsa dokunulmaz. Alan adı ve IP yazılmaz; yalnızca servis durumu.
+run_ensure_network() {
+    local state
+    [ -f "$ENV_FILE" ] || { echo "fraud-lab: kurulum yok (.env bulunamadı)"; exit 3; }
+    state="$(network_state)"
+    case "$state" in
+        running | restarting)
+            exit 0
+            ;;
+        exited | created)
+            if control_build_running; then
+                echo "fraud-lab: network $state, kontrol kurulumu çalışıyor; dokunulmadı"
+                exit 0
+            fi
+            if compose start network >/dev/null 2>&1; then
+                echo "fraud-lab: network $state idi, yeniden başlatıldı"
+                exit 0
+            fi
+            echo "fraud-lab: network $state, başlatılamadı"
+            exit 1
+            ;;
+        "")
+            echo "fraud-lab: network konteyneri yok (install.sh çalıştırın)"
+            exit 3
+            ;;
+        *)
+            # paused, dead, removing: Kendiliğinden düzelmeyebilir ama bu betik karar vermez; --check bunu 3 olarak gösterir.
+            echo "fraud-lab: network $state; dokunulmadı"
+            exit 0
+            ;;
+    esac
 }
 
 run_check() {
@@ -140,13 +195,13 @@ run_check() {
     fi
 
     unhealthy="$(unhealthy_services | paste -sd ',' - || true)"
-    # Kontrol kurulumu sırasında network bilerek durdurulur. Yalnızca "durmuş" hâli (exited/created) beklenir; sağlıksız ya da
-    # hiç olmayan network yine konteyner sorunudur.
+    # Eski alışkanlık: Kurulum sırasında network elle durdurulmuş olabilir (2026-12-25'ten beri gerekmez). Yalnızca kurulum
+    # sürerken ve yalnızca "durmuş" hâl (exited/created) bilgi sayılır; sağlıksız ya da hiç olmayan network yine konteyner sorunudur.
     case ",$unhealthy," in
         *,network:exited,* | *,network:created,*)
-            if tools_running; then
+            if control_build_running; then
                 unhealthy="$(printf '%s\n' "$unhealthy" | tr ',' '\n' | { grep -vxE 'network:(exited|created)' || true; } | paste -sd ',' -)"
-                info="bilgi: kontrol kurulumu çalışıyor (tools), network durduruldu (beklenen)"
+                info="bilgi: kontrol kurulumu çalışıyor, network durmuş (artık gerekmez; kurulum bitince --ensure-network başlatır)"
             fi
             ;;
     esac
@@ -171,6 +226,10 @@ run_check() {
 
 if [ "$mode" = "check" ]; then
     run_check
+fi
+
+if [ "$mode" = "ensure-network" ]; then
+    run_ensure_network
 fi
 
 case "$AVG_TILE_KB" in

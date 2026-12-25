@@ -227,7 +227,9 @@ public sealed record EvaluationReport(
     /// isabet farkı çıkarılanların isabetini verir. Bu yüzden ikinci satır ancak şu üçü birden küçük hücre DEĞİLSE yazılır:
     /// çıkarılan sayı (en az 5), kalan test pozitifi (en az 5) ve çıkarılanların isabet hücresi (isabet ve tümleyeni en az 5).
     /// Kalan küçükse çıkarılan sayısı da "-" yazılır: Toplam test pozitifi zaten basılı.</para>
-    /// <para>Fark için sayısal bir "büyük" sınırı önceden yazılmadı; rapor yalnızca farkı basar.</para>
+    /// <para><b>Sızıntı ölçütü</b> (DECISIONS 2026-11-30 madde 1, kilitli testten önce koda bağlandı): İki recall'un %95
+    /// bootstrap aralıkları örtüşmüyorsa "grup sızıntısı var", örtüşüyorsa "grup sızıntısı bu ölçütle görülmedi" yazılır. Sabit
+    /// bir yüzde puanı sınırı yoktur. Ölçüt <see cref="LeakVerdict"/> içindedir ve sonuca göre değiştirilmez.</para>
     /// </remarks>
     public static string SensitivityText(RateResult recall, ClusterSensitivity s)
     {
@@ -247,11 +249,39 @@ public sealed record EvaluationReport(
         sb.AppendLine(Line("  Çıkarılan test pozitifi", remaining < SmallCellLimit ? "-" : Cell(s.Excluded)));
         if (showSecond && recall.Rate is { } a && s.RecallWithout.Rate is { } b)
         {
-            sb.AppendLine(Line("  Fark (bütün − çıkarılmış)", ((a - b) * 100).ToString("0.##", CultureInfo.InvariantCulture)
-                + " yüzde puanı. Fark büyükse bu grup sızıntısıdır: Ayardaki operatörler testte de var."));
+            sb.AppendLine(Line("  Fark (bütün − çıkarılmış)", ((a - b) * 100).ToString("0.##", CultureInfo.InvariantCulture) + " yüzde puanı"));
         }
 
+        // Karar ikinci satır basılabildiğinde yazılır: Gizli bir satırın aralığı hakkında "örtüşüyor/örtüşmüyor" demek de bilgi verirdi.
+        // Raporda iki tür aralık var (küme ve bülten bootstrap'ı). Karar hangisinin geçerli olduğunu söylemediği için ölçüt ikisine
+        // de ayrı ayrı uygulanır ve iki sonuç da yazılır; biri seçilip öteki saklanmaz.
+        sb.AppendLine("  Sızıntı ölçütü (önceden kayıtlı): iki recall'un %95 bootstrap aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\".");
+        sb.AppendLine(Line("    Küme aralıklarıyla", showSecond ? LeakVerdict(recall.ClusterInterval, s.RecallWithout.ClusterInterval) : NotApplied));
+        sb.AppendLine(Line("    Bülten aralıklarıyla", showSecond ? LeakVerdict(recall.BulletinInterval, s.RecallWithout.BulletinInterval) : NotApplied));
         return sb.ToString();
+    }
+
+    /// <summary>Duyarlılık satırı basılamadığında (küçük hücre) sızıntı ölçütünün metni.</summary>
+    public const string NotApplied = "uygulanmadı (ikinci satır küçük hücre)";
+
+    /// <summary>
+    /// Grup sızıntısı ölçütü (DECISIONS 2026-11-30 madde 1). Aralıklardan biri yoksa (oran için birim az) ölçüt uygulanamaz.
+    /// </summary>
+    /// <remarks>
+    /// <para>Örtüşme: [a1, a2] ile [b1, b2], a1 ≤ b2 ve b1 ≤ a2 ise örtüşür. Uçların değmesi de örtüşmedir; böylece "sızıntı var"
+    /// demek için aralıklar gerçekten ayrık olmalıdır.</para>
+    /// <para>Bilinen sınır: İki küme iç içedir (ikincisi birincinin alt kümesi), bağımsız iki örneklem değildir. Aralık örtüşmesi
+    /// bu durumda farkı görmekte tutucudur. Ölçüt yine de onaylandığı gibi uygulanır.</para>
+    /// </remarks>
+    public static string LeakVerdict(Interval? all, Interval? without)
+    {
+        if (all is null || without is null)
+        {
+            return "uygulanmadı (aralık yok: birim sayısı az)";
+        }
+
+        var overlap = all.Low <= without.High && without.Low <= all.High;
+        return overlap ? "grup sızıntısı bu ölçütle görülmedi" : "grup sızıntısı var";
     }
 
     private static string Line(string key, string value) => key + ": " + value;
@@ -323,10 +353,13 @@ public static class EvaluationRunner
     /// <param name="now">Kontrol referansının üst sınırı. Boşsa sistem saati. Tekrar edilebilir çalıştırma için verilmeli.</param>
     /// <param name="fixedThreshold">Yalnızca ablasyon: eşik seçilmez, bu değer kullanılır ("TOPLAM'ın eşiği sabit"). Yalnızca
     /// geçmiş veri testinde kabul edilir; kilitli testte eşik her zaman kuralla seçilir.</param>
+    /// <param name="withSensitivity">Duyarlılık satırı hesaplansın mı. Yalnızca ablasyon <c>false</c> verir: Ablasyon tablosu bu
+    /// satırı basmaz ve ağ verisi almaz; hesaplansaydı ana rapordakinden farklı (ağ kenarsız) ve kullanılmayan bir sayı üretirdi
+    /// (DECISIONS 2026-12-25 madde 4b). Kilitli testte her zaman hesaplanır.</param>
     public static EvaluationReport Run(
         EvaluationConfig config, EvaluationMode mode, IReadOnlyList<Subject> subjects, IReadOnlyList<Observation> observations,
         ISignal signal, LockedRunTicket? lockTicket = null, DateTimeOffset? now = null, double? fixedThreshold = null,
-        Func<Subject, NetworkProfile>? networkProfileOf = null)
+        Func<Subject, NetworkProfile>? networkProfileOf = null, bool withSensitivity = true)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(subjects);
@@ -340,6 +373,11 @@ public static class EvaluationRunner
         if (fixedThreshold is not null && mode != EvaluationMode.Historical)
         {
             throw new InvalidOperationException("Sabit eşik yalnızca geçmiş veri testindeki ablasyon içindir.");
+        }
+
+        if (!withSensitivity && mode != EvaluationMode.Historical)
+        {
+            throw new InvalidOperationException("Duyarlılık satırı yalnızca geçmiş veri testindeki ablasyonda atlanabilir.");
         }
 
         if (mode == EvaluationMode.Locked && lockTicket is null)
@@ -380,7 +418,7 @@ public static class EvaluationRunner
             with
             {
                 CalibrationComposition = CompositionOf(calibration),
-                Sensitivity = SensitivityOf(config, all, split, test, observations, predictions, networkProfileOf),
+                Sensitivity = withSensitivity ? SensitivityOf(config, all, split, test, observations, predictions, networkProfileOf) : null,
             };
     }
 

@@ -37,14 +37,27 @@ public static class ControlCommandLine
         };
 
         // crt.sh kullanan komutlar (G3, G4b, G3a) crt.sh kaynak kilidini alır: network servisi ya da elle başlatılmış
-        // collect-crtsh aynı anda çalışıyorsa sorgu atılmaz (dakikada 5 istek sınırı süreçler arasında korunur).
-        await using var crtShLock = command is "control-build-g3" or "control-build-g4b" or "control-g3a-trial"
-            ? await services.GetRequiredService<Fraud.Collectors.Network.NetworkSourceLock>()
-                .TryAcquireAsync(Fraud.Domain.Collection.CollectionSource.CrtSh, cancellationToken).ConfigureAwait(false)
-            : null;
-        if (command is "control-build-g3" or "control-build-g4b" or "control-g3a-trial" && crtShLock is null)
+        // collect-crtsh aynı anda crt.sh'e istek atmaz (dakikada 5 istek sınırı süreçler arasında korunur).
+        // 2026-12-25: Kilit artık BEKLENEREK alınır. network yalnızca kendi crt.sh turu sürerken kilidi tutar; o tur bitince
+        // kurulum başlar. Kurulum sürerken network'ün crt.sh turu "kilitli" diye atlanır, DNS/RIPEstat/InternetDB sürer.
+        // Bu yüzden network'ü durdurmak gerekmez (DECISIONS 2026-12-25 madde 1).
+        var usesCrtSh = command is "control-build-g3" or "control-build-g4b" or "control-g3a-trial";
+        var maxWait = SourceLockWait.ParseMaxWait(Arg(args, "lock-wait-minutes"));
+        if (usesCrtSh && maxWait is null)
         {
-            await output.WriteLineAsync("crt.sh başka bir süreç tarafından kullanılıyor (network servisi?). Önce durdurun; sorgu atılmadı.")
+            return await UsageAsync(output, command + " [--lock-wait-minutes 0-" + SourceLockWait.MaxWaitMinutesLimit.ToString(CultureInfo.InvariantCulture) + "]")
+                .ConfigureAwait(false);
+        }
+
+        await using var crtShLock = usesCrtSh
+            ? await SourceLockWait.AcquireAsync(
+                services.GetRequiredService<Fraud.Collectors.Network.NetworkSourceLock>(), Fraud.Domain.Collection.CollectionSource.CrtSh,
+                maxWait!.Value, SourceLockWait.DefaultPollInterval, services.GetRequiredService<TimeProvider>(), output, cancellationToken)
+                .ConfigureAwait(false)
+            : null;
+        if (usesCrtSh && crtShLock is null)
+        {
+            await output.WriteLineAsync("crt.sh kilidi bekleme süresi içinde alınamadı (başka bir süreç tutuyor). Sorgu atılmadı; daha sonra yeniden çalıştırın.")
                 .ConfigureAwait(false);
             return 75;
         }

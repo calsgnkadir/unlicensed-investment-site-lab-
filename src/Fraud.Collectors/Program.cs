@@ -48,9 +48,10 @@ using Microsoft.Extensions.Logging;
 //   dotnet run --project src/Fraud.Collectors -- control-build-g2-wikidata --input <ham cevap>   (ağ yok)
 //   (control-build-g2 Radar yolu kullanımdan kalktı.)
 //   dotnet run --project src/Fraud.Collectors -- control-build-g4a
-//   dotnet run --project src/Fraud.Collectors -- control-build-g3 --week yyyy-Www [--max-queries 600]
-//   dotnet run --project src/Fraud.Collectors -- control-build-g4b --week yyyy-Www [--max-queries 600]
-//   dotnet run --project src/Fraud.Collectors -- control-g3a-trial
+//   dotnet run --project src/Fraud.Collectors -- control-build-g3 --week yyyy-Www [--max-queries 600] [--lock-wait-minutes 360]
+//   dotnet run --project src/Fraud.Collectors -- control-build-g4b --week yyyy-Www [--max-queries 600] [--lock-wait-minutes 360]
+//   dotnet run --project src/Fraud.Collectors -- control-g3a-trial [--lock-wait-minutes 360]
+//   (crt.sh kullanan üç komut crt.sh kilidini en çok bu kadar dakika bekler; 0 = beklemez. network durdurulmaz.)
 //   (Kontrol komutları yalnızca sayı basar; listeler data/private/control altına ve control_members tablosuna gider.)
 //   dotnet run --project src/Fraud.Collectors -- commit-create --records <dosya> --name <ad> --public-out <dosya> [--previous <dosya>]
 //   dotnet run --project src/Fraud.Collectors -- commit-prove --opening <dosya> --index <i>
@@ -58,7 +59,7 @@ using Microsoft.Extensions.Logging;
 //   (Ölçüm ve taahhüt komutları yalnızca toplu sayı basar; bkz. src/Fraud.Evaluation/README.md.)
 // Bağlantı metni: ConnectionStrings__FraudDb ortam değişkeni veya user-secrets.
 // Çıkış kodu: 0 = temiz, 2 = reddedilen/çakışan satır veya hatalı toplama var, 1 = hata, 64 = hatalı kullanım,
-//             75 = ağ kaynağını başka bir süreç topluyor (kilit alınamadı, sorgu atılmadı).
+//             75 = ağ kaynağını başka bir süreç topluyor (kilit alınamadı ya da bekleme süresi doldu, sorgu atılmadı).
 
 const string Usage =
     "Kullanım: Fraud.Collectors <import-official-actions [--file <yol>] | collect-crtsh [--force true] | " +

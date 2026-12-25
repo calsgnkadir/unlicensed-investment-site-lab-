@@ -66,7 +66,9 @@ public static class Ablation
 
         // Önce TOPLAM(hepsi): eşiği, öteki satırların "sabit eşikli" sürümünde kullanılır.
         var fullSignal = variants.Single(v => v.Name == FullName).Signal;
-        var full = EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, fullSignal, now: at);
+        // Duyarlılık satırı ablasyonda hesaplanmaz (withSensitivity: false): Tablo onu basmaz, ağ verisi de buraya gelmez.
+        // Hesaplansaydı ana rapordakinden farklı kurallı (ağ kenarsız), hiçbir yerde görünmeyen bir sayı olurdu.
+        var full = EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, fullSignal, now: at, withSensitivity: false);
 
         // Bir satırın sabit eşikli sürümü, en yüksek puanı TOPLAM eşiğine ulaşamıyorsa çalıştırılmaz (FixedThresholdSkipReason).
         string? SkipReason(int partCount) => FixedThresholdSkipReason(partCount, full.Threshold);
@@ -74,9 +76,10 @@ public static class Ablation
         return [.. variants.Select(v => v.Name == FullName
             ? new AblationRow(v.Name, full)
             : new AblationRow(v.Name,
-                EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, v.Signal, now: at),
+                EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, v.Signal, now: at, withSensitivity: false),
                 SkipReason(v.PartCount) is null
-                    ? EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, v.Signal, now: at, fixedThreshold: full.Threshold)
+                    ? EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, v.Signal, now: at, fixedThreshold: full.Threshold,
+                        withSensitivity: false)
                     : null,
                 SkipReason(v.PartCount)))];
     }

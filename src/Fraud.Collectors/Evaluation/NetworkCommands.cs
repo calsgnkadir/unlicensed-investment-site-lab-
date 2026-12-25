@@ -117,11 +117,12 @@ public static class NetworkCommands
 
         sb.AppendLine(string.Create(c,
             $"Ölçüm penceresi (bütün gruplar için aynı, UTC): {window.FirstDay:yyyy-MM-dd} – {window.LastDay:yyyy-MM-dd} ({NetworkIndex.AfterWindowDays} gün, verideki son DoH ölçüm gününde biter)."));
-        sb.AppendLine("Kural: Her birim için pencere içindeki, referans gününden sonraki SON ölçüm günü. Karar günü hiçbir bölüme girmez. ASN ve port: aynı IP için karardan sonraki en son kayıt.");
+        sb.AppendLine("Kural: Her birim için pencere içindeki, referans gününden sonraki SON ölçüm günü. Karar günü hiçbir bölüme girmez.");
+        sb.AppendLine("ASN ve port: aynı IP için karardan sonraki en son kayıt. Bu kayıt 7 günlük pencereyle SINIRLI DEĞİL, pencereden eski olabilir (InternetDB haftalık).");
         sb.AppendLine("Taban: pencerede DNS kaydı olan birim. Penceresi olmayan birim 'kayıt yok' sayılmaz, tabana girmez. Küçük hücre ve oran kuralı yukarıdakiyle aynı.");
         sb.AppendLine();
         var rows = NetworkDescription.Compute(subjects, s => index.ProfileAfter(s, window), config, seedScope: "after|");
-        sb.Append(NetworkDescription.ToText(rows, config.MinCountForRates, NetworkDescription.Limits.DnsAfter));
+        sb.Append(NetworkDescription.ToText(rows, config.MinCountForRates, NetworkDescription.Limits.DnsAfter, NetworkDescription.Limits.IpAfter));
         return sb.ToString();
     }
 }

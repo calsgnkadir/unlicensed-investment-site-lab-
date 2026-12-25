@@ -211,9 +211,16 @@ public static class NetworkDescription
     /// <summary>Konsol metni. Her sayının yanında "sınır:" notu var (Kural 7).</summary>
     /// <param name="dnsLimit">Grup satırının DNS sınır notu. Boşsa sinyal bölümünün notu (<see cref="Limits.Dns"/>);
     /// "karardan sonra" bölümü kendi notunu verir, çünkü orada ölçüm günü kuralı farklıdır.</param>
-    public static string ToText(IReadOnlyList<NetworkGroupRow> rows, int minCountForRates, string? dnsLimit = null)
+    /// <param name="ipLimitSuffix">ASN, CDN ve port satırlarının sınır notuna eklenen metin. "Karardan sonra" bölümü
+    /// <see cref="Limits.IpAfter"/> verir: Orada ASN ve port kaydı 7 günlük pencereyle sınırlı değildir (DECISIONS 2026-12-25 madde 4a).</param>
+    public static string ToText(IReadOnlyList<NetworkGroupRow> rows, int minCountForRates, string? dnsLimit = null, string? ipLimitSuffix = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
+        // IP kayıtlarına dayanan satırların notu. Sinyal bölümünde ek yok; "sonra" bölümünde pencere sınırı açıkça yazılır.
+        var asnLimit = Limits.Asn + ipLimitSuffix;
+        var cdnLimit = Limits.Cdn + ipLimitSuffix;
+        var concentrationLimit = Limits.Concentration + ipLimitSuffix;
+        var portsLimit = Limits.Ports + ipLimitSuffix;
         var sb = new StringBuilder();
         foreach (var r in rows)
         {
@@ -232,28 +239,28 @@ public static class NetworkDescription
             Line(sb, 1, "NS sağlayıcısı bilinen", r.NsKnown, Limits.Ns);
             // Yoğunlaşma yüzdeleri paydayı ele verebilir (ör. %54,5 = 6/11). Bu yüzden yalnızca paydası basılabilen satırlarda yazılır.
             ConcentrationLine(sb, 2, "NS sağlayıcı yoğunlaşması", r.Ns, !EvaluationReport.IsSmallCell(r.NsKnown), minCountForRates, Limits.Ns);
-            Line(sb, 1, "Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri)", r.OnlyCdn, Limits.Cdn);
-            Line(sb, 1, "En az bir IP'si CDN/bulut dışında", r.OutsideCdn, Limits.Cdn);
+            Line(sb, 1, "Yalnız CDN/bulut arkasında (ASN'si bilinen bütün IP'leri)", r.OnlyCdn, cdnLimit);
+            Line(sb, 1, "En az bir IP'si CDN/bulut dışında", r.OutsideCdn, cdnLimit);
             // ASN'si bilinen birim = "yalnız CDN" + "CDN dışında". Biri gizliyken bu payda öbürünü geri verirdi.
             var cdnOk = !EvaluationReport.IsSmallCell(r.OnlyCdn) && !EvaluationReport.IsSmallCell(r.OutsideCdn);
-            ConcentrationLine(sb, 1, "ASN yoğunlaşması (bütün IP'ler)", r.Asn, cdnOk, minCountForRates, Limits.Concentration);
-            ConcentrationLine(sb, 1, "ASN yoğunlaşması (yalnız CDN/bulut dışı IP'ler)", r.AsnOutsideCdn, !EvaluationReport.IsSmallCell(r.OutsideCdn), minCountForRates, Limits.Concentration);
+            ConcentrationLine(sb, 1, "ASN yoğunlaşması (bütün IP'ler)", r.Asn, cdnOk, minCountForRates, concentrationLimit);
+            ConcentrationLine(sb, 1, "ASN yoğunlaşması (yalnız CDN/bulut dışı IP'ler)", r.AsnOutsideCdn, !EvaluationReport.IsSmallCell(r.OutsideCdn), minCountForRates, concentrationLimit);
             if (r.IsPositive)
             {
                 sb.Append("  Ortak ASN (en az 5 pozitif ve tümleyeni en az 5): ")
                     .Append(r.SharedAsns.Count == 0
                         ? "yok ya da küçük hücre"
                         : string.Join("; ", r.SharedAsns.Select(x => "AS" + x.Asn.ToString(CultureInfo.InvariantCulture) + " " + EvaluationReport.Format(x.Share))))
-                    .Append(" | sınır: ").AppendLine(Limits.Asn);
+                    .Append(" | sınır: ").AppendLine(asnLimit);
             }
 
             // Port satırları iç içe: Üst satır küçük hücreyse alt satırın paydası onu açık ederdi, yazılmaz.
             var outsideOk = !EvaluationReport.IsSmallCell(r.OutsideCdn);
             sb.Append("    InternetDB cevabı bilinen (CDN/bulut dışı IP'si olanlardan): ")
                 .Append(outsideOk ? EvaluationReport.Cell(r.PortsAnswered) : "- (üst satır küçük hücre: yazılmadı)")
-                .Append(" | sınır: ").AppendLine(Limits.Ports);
-            Line(sb, 3, "InternetDB'de kaydı olan (404 değil)", outsideOk ? r.PortsListed : null, Limits.Ports);
-            Line(sb, 4, "80/443 dışında açık port", outsideOk && !EvaluationReport.IsSmallCell(r.PortsListed) ? r.PortsBeyondWeb : null, Limits.Ports);
+                .Append(" | sınır: ").AppendLine(portsLimit);
+            Line(sb, 3, "InternetDB'de kaydı olan (404 değil)", outsideOk ? r.PortsListed : null, portsLimit);
+            Line(sb, 4, "80/443 dışında açık port", outsideOk && !EvaluationReport.IsSmallCell(r.PortsListed) ? r.PortsBeyondWeb : null, portsLimit);
         }
 
         return sb.ToString();
@@ -311,5 +318,12 @@ public static class NetworkDescription
         public const string Cdn = "payda taban (adres dönmeyenler dahil); CDN/bulut = RipeStat:CdnAsns, listede olmayan büyük barındırıcı 'dışında' sayılır";
         public const string Concentration = "aralık hesaplanmadı; çok ağlı birimin ağırlığı ağlarına bölünür";
         public const string Ports = "InternetDB haftalık ve geçmişsiz; CDN/bulut IP'leri hariç; hata 'kayıt yok' sayılmaz";
+
+        /// <summary>
+        /// "Karardan sonra" bölümünde IP satırlarına eklenen not. <see cref="NetworkIndex.ProfileAfter"/> ASN ve port için
+        /// karardan sonraki EN SON kaydı alır, 7 günlük pencereyle sınırlamaz (InternetDB haftalık, pencereye düşmeyebilir).
+        /// Bu yüzden bu satırlar pencereden daha eski bir RIPEstat ya da InternetDB kaydına dayanabilir; okuyan bunu bilmelidir.
+        /// </summary>
+        public const string IpAfter = "; karardan sonra: ASN ve port kaydı 7 günlük pencereyle sınırlı değil, karardan sonraki en son kayıt (pencereden eski olabilir)";
     }
 }

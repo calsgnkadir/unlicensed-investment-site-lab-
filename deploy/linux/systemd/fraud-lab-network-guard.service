@@ -1,0 +1,8 @@
+# network servisi güvenlik ağı (kullanıcı servisi). Yolu kendi klasörünüze göre düzeltin.
+# network durmuşsa ve kontrol kurulumu çalışmıyorsa yeniden başlatır (status.sh --ensure-network). Yalnızca servis durumu yazar.
+[Unit]
+Description=fraud-lab network servisi denetimi
+
+[Service]
+Type=oneshot
+ExecStart=%h/fraud-lab/deploy/linux/status.sh --ensure-network

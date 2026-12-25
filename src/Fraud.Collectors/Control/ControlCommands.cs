@@ -439,6 +439,9 @@ public static class ControlCommands
                 if (lookup.Failed)
                 {
                     counts[EliminationCodes.E20] = counts.GetValueOrDefault(EliminationCodes.E20) + 1;
+                    // Yalnızca sayım (DECISIONS 2026-12-25 madde 3): Tür seçimi etkilemez, hatalı ad her türde aynı şekilde atlanır.
+                    var kind = E20Kinds.Of(lookup.ErrorKind);
+                    counts[kind] = counts.GetValueOrDefault(kind) + 1;
                     continue;
                 }
 
@@ -468,6 +471,12 @@ public static class ControlCommands
         }
 
         counts["crtsh_sorgu"] = queries;
+        // Dört E20 türü her zaman yazılır (0 dahil): E20 toplamı ile türlerin toplamı yan yana okunabilsin.
+        foreach (var kind in E20Kinds.All)
+        {
+            counts[kind] = counts.GetValueOrDefault(kind);
+        }
+
         var buildSeed = ControlSeeds.For(group == ControlGroup.G3 ? "g3" : "g4b", week);
         return await FinishAsync(ctx, group, week, buildSeed, null, selected, counts, cancellationToken).ConfigureAwait(false);
     }
@@ -525,7 +534,8 @@ public static class ControlCommands
             {
                 Fraud.Domain.Collection.CollectionOutcome.Success => new FirstCertificateLookup(result.Items.Min(c => c.NotBefore), false),
                 Fraud.Domain.Collection.CollectionOutcome.Empty => new FirstCertificateLookup(null, false),
-                _ => new FirstCertificateLookup(null, true),
+                // Hata türü yalnızca E20'yi türlere bölmek için taşınır; seçim kuralı onu okumaz.
+                _ => new FirstCertificateLookup(null, true, result.ErrorKind),
             };
         };
     }

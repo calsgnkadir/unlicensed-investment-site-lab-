@@ -103,6 +103,25 @@ public sealed class AfterAndSensitivityTests
         Assert.DoesNotContain(NetworkDescription.Limits.Dns, text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void After_ip_rows_say_their_asn_and_port_records_are_not_limited_to_the_window()
+    {
+        // DECISIONS 2026-12-25 madde 4a: ProfileAfter ASN/port için pencereyle sınırlı olmayan en son kaydı alır; not bunu söylemeli.
+        var subjects = Enumerable.Range(0, 3).Select(i => Positive("p" + i.ToString(CultureInfo.InvariantCulture), Decision)).ToList();
+        var index = Index([.. subjects.Select(s => A(s.Id, Decision.AddDays(3), DnsOutcome.NxDomain))]);
+        var window = index.CommonAfterWindow(Decision.AddDays(30))!;
+        var rows = NetworkDescription.Compute(subjects, s => index.ProfileAfter(s, window), new EvaluationConfig(), seedScope: "after|");
+
+        var after = NetworkDescription.ToText(rows, 10, NetworkDescription.Limits.DnsAfter, NetworkDescription.Limits.IpAfter);
+        var signal = NetworkDescription.ToText(rows, 10);
+
+        var ipLines = after.Split('\n').Where(l => l.Contains("CDN/bulut", StringComparison.Ordinal) || l.Contains("InternetDB", StringComparison.Ordinal)
+            || l.Contains("Ortak ASN", StringComparison.Ordinal) || l.Contains("ASN yoğunlaşması", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(ipLines);
+        Assert.All(ipLines, l => Assert.Contains("7 günlük pencereyle sınırlı değil", l, StringComparison.Ordinal));
+        Assert.DoesNotContain("pencereyle sınırlı değil", signal, StringComparison.Ordinal);
+    }
+
     // --- Duyarlılık satırı ---
 
     /// <summary>Yalnızca verilen kimliklere 1 puan veren sinyal. Kontroller 0 alır, eşik 0'ın hemen üstüne düşer.</summary>
@@ -149,6 +168,57 @@ public sealed class AfterAndSensitivityTests
         Assert.Contains("Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış: 45/90", text, StringComparison.Ordinal);
         Assert.Contains("Çıkarılan test pozitifi: 10", text, StringComparison.Ordinal);
         Assert.DoesNotContain("p0", text, StringComparison.Ordinal);
+        // Onaylı ölçüt (DECISIONS 2026-11-30) metne bağlı; eski "fark büyükse" cümlesi yok.
+        Assert.Contains("aralıkları örtüşmüyorsa \"grup sızıntısı var\", örtüşüyorsa \"grup sızıntısı bu ölçütle görülmedi\"", text, StringComparison.Ordinal);
+        Assert.Contains("Küme aralıklarıyla: grup sızıntısı", text, StringComparison.Ordinal);
+        Assert.Contains("Bülten aralıklarıyla: ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Fark büyükse", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0.40, 0.60, 0.50, 0.70, "grup sızıntısı bu ölçütle görülmedi")] // örtüşüyor
+    [InlineData(0.40, 0.60, 0.60, 0.80, "grup sızıntısı bu ölçütle görülmedi")] // uçlar değiyor: örtüşme sayılır
+    [InlineData(0.40, 0.60, 0.61, 0.80, "grup sızıntısı var")]                  // ayrık
+    [InlineData(0.61, 0.80, 0.40, 0.60, "grup sızıntısı var")]                  // ayrık, ters sıra
+    public void Leak_criterion_is_interval_overlap(double aLow, double aHigh, double bLow, double bHigh, string expected) =>
+        Assert.Equal(expected, EvaluationReport.LeakVerdict(new Metrics.Interval(aLow, aHigh), new Metrics.Interval(bLow, bHigh)));
+
+    [Fact]
+    public void Leak_criterion_is_not_applied_without_intervals_or_when_the_second_row_is_hidden()
+    {
+        Assert.StartsWith("uygulanmadı", EvaluationReport.LeakVerdict(null, new Metrics.Interval(0, 1)), StringComparison.Ordinal);
+
+        // Ayrık aralıklar, ama satırlar basılabilir: "var" yazılır. Aynı sayılar küçük hücrede hiç karar yazdırmaz.
+        // 50/100 bütün; 20 çıkarılan (15 isabet), kalan 35/80. Aralıklar elle verildi, yalnızca metin kuralı sınanıyor.
+        var all = new Metrics.RateResult(50, 100, 0.5, new Metrics.Interval(0.45, 0.55), new Metrics.Interval(0.46, 0.56));
+        var without = new Metrics.RateResult(35, 80, 0.4375, new Metrics.Interval(0.38, 0.44), new Metrics.Interval(0.37, 0.45));
+        var text = EvaluationReport.SensitivityText(all, new ClusterSensitivity(20, without, false));
+        Assert.Contains("Küme aralıklarıyla: grup sızıntısı var", text, StringComparison.Ordinal);
+        Assert.Contains("Bülten aralıklarıyla: grup sızıntısı var", text, StringComparison.Ordinal);
+
+        var hidden = EvaluationReport.SensitivityText(all, new ClusterSensitivity(3, without with { Total = 97 }, false));
+        Assert.Contains("Küme aralıklarıyla: " + EvaluationReport.NotApplied, hidden, StringComparison.Ordinal);
+        Assert.Contains("Bülten aralıklarıyla: " + EvaluationReport.NotApplied, hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("aralıklarıyla: grup sızıntısı", hidden, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ablation_rows_carry_no_sensitivity_and_only_ablation_may_skip_it()
+    {
+        // DECISIONS 2026-12-25 madde 4b: Ablasyon duyarlılık satırını hesaplamaz (basmıyordu ve ağ verisi almıyordu).
+        var (subjects, observations) = Synthetic.Build(tuningPositives: 40, testPositives: 40, controls: 200);
+        var config = new EvaluationConfig { BootstrapIterations = 100 };
+
+        var rows = Ablation.Run(config, subjects, observations, [new Signals.RandomSignal("a"), new Signals.RandomSignal("b")], Synthetic.Now);
+
+        Assert.All(rows, r => Assert.Null(r.Report.Sensitivity));
+        Assert.All(rows.Where(r => r.AtFullThreshold is not null), r => Assert.Null(r.AtFullThreshold!.Sensitivity));
+        // Ana geçmiş veri raporu satırı hâlâ hesaplar.
+        Assert.NotNull(EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, new Signals.RandomSignal("a"), now: Synthetic.Now)
+            .Sensitivity);
+        var refused = Assert.Throws<InvalidOperationException>(() => EvaluationRunner.Run(
+            config, EvaluationMode.Locked, subjects, observations, new Signals.RandomSignal("a"), now: Synthetic.Now, withSensitivity: false));
+        Assert.Contains("Duyarlılık", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -163,6 +233,7 @@ public sealed class AfterAndSensitivityTests
 
         Assert.Contains("aynı kümedekiler çıkarılmış: - (küçük hücre", text, StringComparison.Ordinal);
         Assert.Contains("Çıkarılan test pozitifi: <5", text, StringComparison.Ordinal);
+        Assert.Contains("Küme aralıklarıyla: " + EvaluationReport.NotApplied, text, StringComparison.Ordinal);
         Assert.DoesNotContain("/97", text, StringComparison.Ordinal);
     }
 

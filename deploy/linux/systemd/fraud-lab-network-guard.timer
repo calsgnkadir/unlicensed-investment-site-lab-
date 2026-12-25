@@ -1,0 +1,10 @@
+# 15 dakikada bir: Elle durdurulup unutulan network en geç 15 dakika sonra yeniden başlar (DECISIONS 2026-12-25 madde 2).
+[Unit]
+Description=fraud-lab network denetimi zamanlayıcısı
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

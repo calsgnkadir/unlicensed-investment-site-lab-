@@ -119,14 +119,20 @@ Kontrol listeleri `control_members` tablosunda ve `data/private/control/` altın
 5 istek). `network` servisi artık crt.sh ve Wayback'i de toplar: pozitifler 7 günde bir, kontrol üyeleri alan adı
 başına bir kez. Kaynak kilidi sayesinde aynı anda ikinci bir crt.sh süreci çalışmaz (çıkış kodu 75).
 
-**Pozitifleri bu makinede bir kez yeniden toplamak** (ana veritabanı Ubuntu, kurulum belgesi 3.2):
+**`network` servisini durdurmayın (2026-12-25).** Kilit kaynak başınadır (crt.sh, Wayback, DNS, RIPEstat, InternetDB
+ayrı ayrı). `network` crt.sh kilidini yalnızca kendi crt.sh turu sürerken tutar. Kontrol kurulumu (`control-build-g3`,
+`control-build-g4b`, `control-g3a-trial`) bu kilidi bekler: Varsayılan en çok 6 saat, dakikada bir dener, 15 dakikada bir
+"hâlâ bekleniyor" yazar. Süre `--lock-wait-minutes <0-1440>` ile değişir (0 = beklemez). Süre dolarsa hiç sorgu atmadan
+75 koduyla çıkar. Kurulum sürerken `network`'ün crt.sh turu "kilitli" diye atlanır (ertesi gün yeniden dener); DNS,
+RIPEstat, InternetDB ve Wayback turları normal sürer.
+
+**Pozitifleri bu makinede bir kez yeniden toplamak** (ana veritabanı Ubuntu, kurulum belgesi 3.2). `network` çalışırken
+de güvenlidir: O sırada `network` crt.sh topluyorsa komut sorgu atmadan 75 ile çıkar, bir süre sonra yeniden çalıştırın.
 
 ```bash
-docker compose -f docker-compose.ct.yml stop network
 # official_actions 171 değilse önce import-official-actions (gizli CSV konteynere salt okunur bağlanmalı).
 docker compose -f docker-compose.ct.yml run --rm network collect-crtsh       # ~171 × 15 sn ≈ 45 dk
 docker compose -f docker-compose.ct.yml run --rm network collect-wayback
-docker compose -f docker-compose.ct.yml start network
 ```
 
 **Kurma sırası** (öncelik G1 > G2 > G3 > G4; her komut aynı haftayı ya da aynı tek seferlik grubu ikinci kez kurmaz):
@@ -137,7 +143,7 @@ yayımlamaz). İlk kullanımda imaj derlenir ve NuGet paketleri bir birime iner.
 ```bash
 mkdir -p ../../data/private ../../docs/evaluation/commitments
 docker compose --profile tools build tools                  # bir kez (TOOLS_UID .env'de yoksa 1000; `id -u` ile aynı olmalı)
-docker compose stop network                                  # crt.sh kilidi: kontrol komutları network ile aynı anda çalışmaz
+# network DURDURULMAZ: crt.sh kullanan komutlar kilidi kendisi bekler (yukarıdaki not).
 docker compose --profile tools run --rm tools control-fetch-g1
 docker compose --profile tools run --rm tools control-build-g1 --input data/private/control/src/bddk-77-<yyyyMMdd>.html
 # Tranco kimliğini ../../docs/evaluation/control_sources.json'a yazın ve COMMIT edin (temiz ağaç şart):
@@ -147,7 +153,6 @@ docker compose --profile tools run --rm tools control-build-g4a
 docker compose --profile tools run --rm tools control-build-g3 --week 2026-W47
 docker compose --profile tools run --rm tools control-build-g4b --week 2026-W47
 docker compose --profile tools run --rm tools control-g3a-trial
-docker compose start network
 ```
 
 **Hafta 8 ağ betimlemesi ve küme analizi** (ağa istek atmaz, yalnızca veritabanını okur; `network` servisini durdurmak
@@ -198,16 +203,30 @@ docker compose -f docker-compose.ct.yml run --rm network dns-compare --day 2026-
 
 Elle toplama turu: Her ağ kaynağı (DNS, RIPEstat, InternetDB) PostgreSQL kilidiyle korunur; aynı kaynağı aynı anda
 tek süreç toplar. `network` servisi o kaynağı topluyorsa elle başlatılan komut hiç sorgu atmadan çıkar (çıkış kodu 75,
-"başka bir süreç tarafından toplanıyor"). Böylece çözücülere saniyede 1 paketten fazlası gitmez. Elle tur için önce
-servisi durdurun:
+"başka bir süreç tarafından toplanıyor"). Böylece çözücülere saniyede 1 paketten fazlası gitmez. Servisi durdurmanız
+gerekmez; 75 alırsanız `network`'ün o turu bitince yeniden çalıştırın (önbellek tekrar sorguyu önler):
 
 ```bash
-docker compose -f docker-compose.ct.yml stop network
 docker compose -f docker-compose.ct.yml run --rm network collect-dns
 docker compose -f docker-compose.ct.yml run --rm network collect-ripestat
 docker compose -f docker-compose.ct.yml run --rm network collect-internetdb
-docker compose -f docker-compose.ct.yml start network   # açılışta yeni tur başlar; önbellek tekrar sorguyu önler
 ```
+
+**Güvenlik ağı: `network` kendiliğinden yeniden başlar (2026-12-25).** `restart: unless-stopped`, elle durdurulmuş
+konteyneri bilerek başlatmaz. Bir kez `docker compose stop network` yapılıp unutulduğunda DNS haftalarca ölçülmedi. Bu
+yüzden `status.sh --ensure-network` var: `network` durmuşsa (exited/created) ve bir kontrol kurulumu (`control-build-*`,
+`control-g3a-trial`) çalışmıyorsa `docker compose start network` yapar. Yalnızca servis durumunu yazar. Systemd
+zamanlayıcısıyla 15 dakikada bir çalışır (kurulum: aşağıdaki "Günlük çalıştırma: systemd timer" bölümündeki gibi):
+
+```bash
+cp systemd/fraud-lab-network-guard.service systemd/fraud-lab-network-guard.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now fraud-lab-network-guard.timer
+```
+
+`network`'ü bilerek uzun süre kapalı tutmak isterseniz önce zamanlayıcıyı durdurun
+(`systemctl --user stop fraud-lab-network-guard.timer`) ve iş bitince yeniden başlatın. Kısa bir elle iş için gerek yok:
+Kaynak kilidi iki sürecin aynı kaynağa aynı anda istek atmasını zaten engeller.
 
 `dns-compare`, her çözücü için UDP (ve TCP) cevabının DoH cevabıyla kaç alan adında farklı olduğunu, yol başına
 NXDOMAIN oranını, engel işareti sayısını ve TC sonrası TCP'ye geçiş sayısını yazar. "Farklı" araya girme kanıtı
@@ -339,9 +358,11 @@ ateşlenmezdi (THREAT_MODEL M3). Bunun için iki parça var:
 - `./status.sh --check`: Hiçbir şey basmaz, yalnızca tek satır özet ve çıkış kodu verir. 0 temiz; 1 ateşlenen uyarı
   (adlarıyla) veya beklenmeyen yayımlanan Docker portu; 2 Prometheus'a ulaşılamıyor ya da `Watchdog` yok; 3 bir
   konteyner çalışmıyor veya sağlıksız. Birden fazla sorun varsa öncelik 2 > 3 > 1, özet hepsini yazar. Alan adı ve IP basmaz.
-  Kontrol kurulumu sırasında (`tools` servisinin `run` konteyneri çalışıyorken) durdurulmuş `network` servisi beklenen
-  durumdur (crt.sh kilidi, "Kurma sırası"). Bu 3 sayılmaz: Özet "bilgi: kontrol kurulumu çalışıyor" diye yazar, kod
-  değişmez (başka sorun yoksa 0). Sağlıksız ya da hiç olmayan `network` yine 3'tür.
+  Kurulum artık `network`'ün durmasını gerektirmez. Yine de bir kontrol kurulumu (`tools` konteyneri `control-build-*`
+  ya da `control-g3a-trial` çalıştırıyor) sürerken durmuş `network` 3 sayılmaz: Özet "bilgi: kontrol kurulumu çalışıyor"
+  diye yazar, kod değişmez (başka sorun yoksa 0). `tools` konteynerinde başka bir komut (ör. `net-describe`) açıksa bu
+  istisna uygulanmaz. Sağlıksız ya da hiç olmayan `network` yine 3'tür. Durmuş `network`'ü
+  `status.sh --ensure-network` (zamanlayıcı) yeniden başlatır.
 - `deploy/windows/fraud-lab-check.ps1` (Windows PowerShell 5.1, harici modül yok): `wsl.exe -d Ubuntu --exec bash -lc
   '~/fraud-lab/deploy/linux/status.sh --check'` çağırır. Kod 0 değilse veya WSL/Ubuntu 120 saniyede cevap vermezse
   Windows'un yerleşik bildirimini gösterir (başlık + özet). Aynı durum saatte en fazla bir kez tekrarlanır; sorun
