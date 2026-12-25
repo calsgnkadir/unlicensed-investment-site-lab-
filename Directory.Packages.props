@@ -20,6 +20,8 @@
     <PackageVersion Include="OpenTelemetry" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.Prometheus.HttpListener" Version="1.21.0-beta.1" />
+    <!-- SPK bülten PDF metni (2026-12-25). Yalnızca metin katmanı okunur; betik, form ve gömülü dosya çalıştırılmaz. -->
+    <PackageVersion Include="PdfPig" Version="0.1.16" />
     <PackageVersion Include="Polly.Core" Version="8.9.1" />
     <!-- RFC 3161 zaman damgası cevabını (.tsr) çevrimdışı doğrulamak için (E10). Ağa bağlanmaz. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />

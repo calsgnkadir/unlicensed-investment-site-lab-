@@ -20,6 +20,7 @@ public enum FreshnessTable
     DnsSnapshots = 5,
     IpAsnSnapshots = 6,
     PortSnapshots = 7,
+    SpkBulletins = 8,
 }
 
 /// <summary><c>Metrics:Freshness</c> bölümü. Yalnızca bir süreçte açılır (Linux kurulumunda <c>ct-follow</c>).</summary>
@@ -61,6 +62,8 @@ public sealed partial class DataFreshnessMonitor : BackgroundService
         (FreshnessTable.DnsSnapshots, "dns_snapshots", """SELECT queried_at AS "Value" FROM dns_snapshots ORDER BY id DESC LIMIT 1"""),
         (FreshnessTable.IpAsnSnapshots, "ip_asn_snapshots", """SELECT max(queried_at) AS "Value" FROM ip_asn_snapshots"""),
         (FreshnessTable.PortSnapshots, "port_snapshots", """SELECT max(queried_at) AS "Value" FROM port_snapshots"""),
+        // SPK bültenleri: Başarılı bir liste okumasında görülen en son an (her başarılı çalışmada güncellenir). Küçük tablo.
+        (FreshnessTable.SpkBulletins, "spk_bulletins", """SELECT max(last_listed_at) AS "Value" FROM spk_bulletins"""),
     ];
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -89,7 +92,7 @@ public sealed partial class DataFreshnessMonitor : BackgroundService
         _errors = _meter.CreateCounter<long>("fraud_data_freshness_query_errors", null, "Okunamayan tazelik sorgusu");
 
         // Sayaç serileri sıfırla başlatılır: Hiç hata olmazsa seri hiç oluşmaz ve panel "No data" gösterirdi
-        // ("hata yok" ile "ölçüm yok" ayırt edilemezdi). Etiket kümesi sabit (7 tablo).
+        // ("hata yok" ile "ölçüm yok" ayırt edilemezdi). Etiket kümesi sabit (8 tablo).
         foreach (var (_, label, _) in Queries)
         {
             _errors.Add(0, MetricLabels.Tag("table", label));

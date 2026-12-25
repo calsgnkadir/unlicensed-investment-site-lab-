@@ -14,7 +14,10 @@ public sealed record OfficialActionImportReport(
     int AlreadyPresent,
     int NewDomains,
     IReadOnlyList<RowConflict> Conflicts,
-    IReadOnlyList<RowRejection> Rejections)
+    IReadOnlyList<RowRejection> Rejections,
+    int SkippedNotApproved = 0,
+    int SkippedNotBlock = 0,
+    int BulletinsMarkedImported = 0)
 {
     public bool IsClean => Conflicts.Count == 0 && Rejections.Count == 0;
 }
@@ -99,11 +102,22 @@ public sealed class OfficialActionImporter(
             inserted++;
         }
 
+        // Toplayıcının bülten tablosunda bu bültenler varsa "içe aktarıldı" olarak işaretlenir. Yalnızca çakışmasız satırı
+        // olan bültenler sayılır. Tablo bu bültenleri tanımıyorsa (ör. Aşama 0 dosyası) hiçbir şey değişmez.
+        var conflicted = conflicts.Select(c => c.RowNumber).ToHashSet();
+        var importedNumbers = parsed.Rows.Where(r => !conflicted.Contains(r.RowNumber)).Select(r => r.BulletinNumber).Distinct().ToList();
+        var bulletins = await db.SpkBulletins.Where(b => importedNumbers.Contains(b.Number)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var bulletin in bulletins)
+        {
+            bulletin.MarkImported();
+        }
+
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new OfficialActionImportReport(
-            parsed.Rows.Count, inserted, alreadyPresent, newDomains, conflicts, parsed.Rejections);
+            parsed.Rows.Count, inserted, alreadyPresent, newDomains, conflicts, parsed.Rejections,
+            parsed.SkippedNotApproved, parsed.SkippedNotBlock, bulletins.Count);
     }
 
     private static List<string> Compare(OfficialAction current, OfficialActionRow row)

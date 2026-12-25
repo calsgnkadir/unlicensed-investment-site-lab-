@@ -173,6 +173,52 @@ docker compose --profile tools run --rm tools net-describe --config src/Fraud.Ev
 Her kurma bir taahhüt üretir: gizli açıklama `data/private/commitments/`, açık dosya `docs/evaluation/commitments/`
 (commit edilir). Kontrol üyelerinin DNS'i haftalık, cumartesi ve pazara karışık bölünür (`Collection__ControlDnsDays`).
 
+## SPK bülten toplayıcısı (2026-12-25)
+
+Toplayıcı **etiket yazmaz**. Bülteni indirir, aday dosyası üretir; insan onaylar; mevcut içe aktarıcı yükler. Tasarım:
+[SPK_BULTEN_TOPLAYICI.md](../../docs/research/SPK_BULTEN_TOPLAYICI.md), karar: `docs/DECISIONS.md` (2026-12-25).
+
+- Yalnızca `spk.gov.tr` ve `www.spk.gov.tr`'ye, yalnızca https ile bağlanır (bağlantı anında IP denetimi, her yönlendirmede
+  yeniden denetim). İstekler arası en az 5 saniye; ayarla düşürülemez. HTML en çok 2 MB, PDF en çok 20 MB.
+- **Günde en çok bir kez** (Türkiye günü): Bugün `collection_log`'da `SpkBulletins` satırı varsa hiç istek atmadan
+  "zaten çalıştı" yazar ve 0 ile çıkar. Başarısız gün de sayılır.
+- 429 ya da 5xx: 60 saniye bekleyip bir kez yeniden dener; yine olmazsa o gün bırakır (kalanlar ertesi güne).
+- Dosyalar: PDF `data/private/spk/pdf/<yıl>-<no>.pdf` (ad tamsayıdan kurulur; `2026-5.docx.pdf` da `2026-5.pdf` olur),
+  aday dosyası `data/private/spk/adaylar/<yıl>-<no>.csv`. İkisi de git dışında. İçerik değişirse eski PDF
+  `<yıl>-<no>.<eski özet>.pdf` adıyla kalır.
+- Çıktıda ve logda yalnızca sayı ve bülten numarası var; alan adı ya da PDF metni yok.
+
+Önce şema: `git pull` sonra `./install.sh` (`migrate` yeni `spk_bulletins` tablosunu kurar). Sonra bu klasörden:
+
+```bash
+docker compose --profile tools run --rm tools spk-bulletins-fetch                    # her gün, sabah (yalnızca liste sayfa 1)
+docker compose --profile tools run --rm tools spk-bulletins-fetch --all-pages true   # haftada bir: bütün sayfalar + son 5 PDF koşullu istekle
+docker compose --profile tools run --rm tools spk-bulletins-extract                  # ağ yok; aday dosyalarını yazar
+```
+
+İlk çalıştırma kendiliğinden bütün sayfaları okur ve bütün bültenleri "geriye dönük" işaretler (`ilk_gorulme` yayın
+zamanı hakkında bilgi vermez). Ocak ayında eski yılın son bültenleri için `--year 2026` verin; yeni yıl sayfasının
+adresi doğrulanmadı, ilk gün çıktıyı kontrol edin.
+
+**Elle inceleme ve yükleme.** Aday dosyasında `onay` sütunu boştur. Her `engel` satırına bülten PDF'inden bakıp
+`evet` ya da `hayır` yazın. `platform`, `ortak_barindirma`, `bolum_disi`, `duzeltme_suphesi` ve `inceleme` satırları
+hiçbir zaman yüklenmez; yalnızca bilgi içindir (silmeyin). `inceleme` sütunu doluysa (ör. `OutsideAddresses`,
+`UnparsedListLines`, `CorrectionWording`, `NumberMismatch`) bültene ayrıca bakın. Sonra:
+
+```bash
+docker compose --profile tools run --rm tools import-official-actions --file data/private/spk/adaylar/2026-80.csv
+```
+
+Boş `onay` satırı reddedilir (çıkış kodu 2), dosyada hiç "evet" yoksa hiçbir şey yüklenmez. Aynı dosya ikinci kez
+yüklenirse yeni kayıt eklenmez. Elle düzenlediğiniz dosyanın üstüne toplayıcı yazmaz; PDF değişirse yeni sonuç
+`<yıl>-<no>.yeni.csv` dosyasına gider.
+
+**2026/5 ve 2026-10-27 sonrası bültenler** henüz `official_actions`'a alınmadı. 2026/5'in eklenmesine karar verildi
+(`docs/DECISIONS.md`, 2026-12-25); satırları insan onayından sonra yüklenir. Ötekilerin ne zaman inceleneceği açık.
+
+**İzleme:** `ct-follow` tazelik ölçümü `spk_bulletins` tablosunu da okur. Son başarılı liste okuması 8 günden eskiyse
+`SpkBulletinsStale` uyarısı çıkar (art arda 7 günden uzun başarısız). Toplayıcı hiç çalışmadıysa seri yoktur, uyarı çıkmaz.
+
 ## Günlük ağ kaydı (`network` servisi)
 
 `network` servisi `worker` komutunu şu sırayla çalıştırır, sonra 24 saat bekler:

@@ -187,6 +187,28 @@ tests:
               summary: "ct_candidates tablosuna uzun süredir yeni satır gelmiyor (2h 16m 40s)"
               description: "Toplayıcı çalışıyor görünse de veri gelmiyor olabilir. Panelde 'Veri tazeliği' satırı."
 
+  # Senaryo (2026-12-25): SPK bülten listesi 8 günden uzun süredir başarıyla okunamadı -> SpkBulletinsStale.
+  # Eşik 691200 sn (8 gün); 4. dakikada aşılır, 10 dk "for" sonra uyarı. Taze tablo (official_actions) uyarı üretmez.
+  - interval: 1m
+    input_series:
+      - series: 'fraud_data_newest_row_age_seconds{job="ct-follow",instance="ct-follow",table="spk_bulletins"}'
+        values: '691000+60x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SpkBulletinsStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SpkBulletinsStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ct-follow
+              instance: ct-follow
+              table: spk_bulletins
+            exp_annotations:
+              summary: "SPK bülten listesi 8 gündür başarıyla okunamadı (8d 0h 16m 40s)"
+              description: "Kontrol: docker compose --profile tools run --rm tools spk-bulletins-fetch çıktısı ve collection_log (source=SpkBulletins)."
+
   # Senaryo (M6): dns_snapshots tablosu 5. saatte boşaltılıyor; tazelik serisi kayboluyor. Aday tablosu taze.
   # 26 saat hiç örnek yoksa (+10 dk "for") uyarı çıkar; ct_candidates için uyarı yok.
   - interval: 1m

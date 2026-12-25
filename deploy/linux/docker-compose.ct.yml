@@ -206,7 +206,7 @@ services:
   # mkdir -p ../../data/private ../../docs/evaluation/commitments). Radar token'ı deploy/linux/secrets/cloudflare_radar_token
   # dosyasından okunur; depo bağlaması salt okunur olduğu için token da salt okunur. Ayrı bir dosya bağlaması bilerek yok:
   # Dosya yokken Docker konakta onun yerine kök sahipli bir KLASÖR açardı. Dış ağ yalnızca kodun izin listesindeki
-  # ana bilgisayarlar için (bddk.org.tr, tranco-list.eu, api.cloudflare.com, crt.sh); bağlantı anında denetlenir.
+  # ana bilgisayarlar için (bddk.org.tr, tranco-list.eu, api.cloudflare.com, crt.sh, spk.gov.tr); bağlantı anında denetlenir.
   # Sınır: Depo salt okunur olduğu için kilitli test (git worktree) bu serviste çalışmaz.
   tools:
     profiles: ["tools"]

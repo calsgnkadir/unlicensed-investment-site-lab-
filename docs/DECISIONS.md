@@ -257,3 +257,51 @@ Bu değişiklikler işletim sorunları ve kod okuması sonucu yapıldı. Hiçbir
    - (c) 2026-11-30'da onaylanan sızıntı ölçütü artık duyarlılık metnine bağlı. İki recall'un %95 bootstrap aralıkları örtüşmüyorsa "grup sızıntısı var", örtüşüyorsa "grup sızıntısı bu ölçütle görülmedi" yazılır. Uçların değmesi örtüşme sayılır. Eski "fark büyükse" cümlesi kaldırıldı. Raporda iki tür aralık var: küme ve bülten. Karar hangisinin kullanılacağını söylemediği için ölçüt ikisine de ayrı uygulanır ve iki sonuç da yazılır. Hangisinin esas alınacağı kilitli testten önce Kadircan'ın kararıdır. İkinci satır küçük hücre yüzünden gizliyse ölçüt "uygulanmadı" yazar.
 
 **Açık soru (karar Kadircan'ın):** Küme kuralındaki ortak sertifika kenarı, sertifikada kaç ad olduğuna bakmıyor. Çok adlı paylaşımlı bir sertifika birbiriyle ilgisiz pozitifleri aynı kümeye bağlayabilir. Bu kural değiştirilmedi. Önce, kenar üreten sertifikalardaki SAN sayısı dağılımına bakılmalı ve bir sınır gerekiyor mu kilitli testten önce karar verilmeli.
+
+## 2026-12-25: SPK bülten toplayıcısı: aday üretir, etiketi insan onaylar
+
+Bu kayıt yeni bir toplayıcıyı anlatır. Ölçüm kodu, bölme, eşik seçimi, taahhüt biçimi ve kilitli test kuralı değişmedi. Veritabanına yeni bülten ya da yeni etiket girmedi. Tasarım: [SPK_BULTEN_TOPLAYICI.md](research/SPK_BULTEN_TOPLAYICI.md).
+
+**Karar:** Toplayıcı etiket yazmaz. İki komut var:
+
+1. `spk-bulletins-fetch`: Yalnızca `spk.gov.tr` liste sayfasını ve bülten PDF'lerini indirir. Günde en çok bir kez çalışır (Türkiye günü). İki istek arasında en az 5 saniye vardır. Güvenli çekici kullanılır: yalnızca https, yalnızca SPK ana bilgisayarı, her yönlendirmede yeniden denetim, bağlantı anında IP denetimi, boyut sınırı (HTML 2 MB, PDF 20 MB). Daha önce indirilen dosya koşullu istekle denetlenir; değişmediyse yeniden indirilmez. Dosyalar `data/private/spk/pdf/` altına yazılır.
+2. `spk-bulletins-extract`: Ağa çıkmaz. PDF'nin metnini okur ve bülten başına bir aday dosyası yazar (`data/private/spk/adaylar/`). `official_actions` tablosuna hiçbir şey yazmaz.
+
+İnsan her `engel` satırına bültenden bakıp `onay` sütununa "evet" ya da "hayır" yazar. Sonra mevcut içe aktarıcı (`import-official-actions --file ...`) yalnızca "evet" yazan `engel` satırlarını yükler. Boş onay reddedilir. Platform, ortak barındırma, liste dışı ve düzeltme şüphesi satırları hiçbir zaman yüklenmez.
+
+**Neden:** Aşama 0 etiketleri iki ayrı incelemeden geçti. Otomatik yazma bu kaliteyi düşürürdü. Karar tarihi bültenden geldiği için birkaç günlük inceleme gecikmesi ölçümü bozmaz.
+
+**Üç zaman ayrı tutulur:** `header_date` PDF'nin ilk sayfasındaki tarihtir ve karar tarihi budur. `first_seen_at` toplayıcının bülteni listede ilk gördüğü andır. `observed_at` satırın veritabanına girdiği andır. Liste sayfasındaki tarih ayrıca saklanır, karar tarihi yerine kullanılmaz. İlk toplu indirmede ve liste tarihinden günler sonra görülen bültenler "geriye dönük" diye işaretlenir.
+
+**Ayrıntı kuralları:**
+
+- **Dosya adı:** Numara dosya adından gevşek okunur. `2026-5.docx.pdf` ve `2026-87-.pdf` de bülten sayılır (Aşama 0 bu yüzden 2026/5'i atlamıştı). Numara PDF'deki başlıkla karşılaştırılır. Uyuşmazsa bülten incelemeye düşer. Yerel dosya adı yalnızca yıl ve numaradan kurulur.
+- **Engel listesi:** "erişimin engellenmesi" geçen ve "internet site" içeren cümle aranır. Cümlenin bittiği "verilmiştir" sözcüğünden sonraki satırlar liste olarak okunur. Bölüm harfine ve sayfa numarasına bakılmaz. Kategori yine Aşama 0 kuralıyla bu cümleden okunur.
+- **Düzeltme ve geri alma:** Cümlede "kaldırılması", "iptal", "düzeltilmesi", "sehven" gibi bir sözcük varsa liste engel sayılmaz. Satırlar "düzeltme şüphesi" olarak yazılır, silinmez. Aynı numaralı PDF değişirse eski dosya da saklanır ve bülten incelemeye düşer.
+- **Platformlar:** İçe aktarıcının platform listesine uygulama mağazaları, eksik sosyal medya ve kısaltma servisleri ve Public Suffix List'te olmayan birkaç ortak barındırma adı eklendi. Ayrıca ortak barındırma kiracısı (PSL'nin özel bölümündeki bir soneğin altındaki ad) artık reddediliyor. Aşama 0'daki 175 kaydın hiçbiri bu iki kurala takılmıyor (yalnızca sayıyla kontrol edildi).
+- **Belirsizlik:** Okunamayan PDF, metni olmayan sayfa, adres çıkmayan engel cümlesi, liste içinde adres olmayan satır ve liste dışında geçen resmi olmayan adres "inceleme gerekli" olur. "Engel yok" ile "okunamadı" ayrı durumlardır.
+- **Gizlilik:** Komut çıktısında, logda ve metrikte yalnızca sayı ve bülten numarası yazar. Aday dosyasında adresin yolu tutulmaz, yalnızca ana bilgisayar adı tutulur (yol kullanıcı adı taşıyabilir). E-posta adresleri aday olmaz.
+- **Hata:** 429, 5xx, zaman aşımı ya da bağlantı hatasında 60 saniye beklenir ve bir kez yeniden denenir. Yine olmazsa o gün bırakılır. Her istek `collection_log` tablosuna zaman, kaynak, ölçüm konumu ve hata türüyle yazılır. Hata "kayıt yok" yazılmaz.
+
+**Kabul denetimi (ağ yok):** Okuyucu, makinede zaten duran 78 Aşama 0 PDF'i üzerinde çalıştırıldı ve yalnızca sayılarla mevcut 175 kayıtla karşılaştırıldı. Başlık 78 bültenin 78'inde okundu. 175 kaydın 175'i bulundu, kategori 175'inde aynı çıktı. Fazladan 3 satır çıktı. 1'i Aşama 0 incelemesinde "kısa bağlantı, belirsiz" diye ayrılmıştı. 2'si alt alan adıdır ve Aşama 0'ın son listesinde yoktur; büyük olasılıkla 2026-11-12 tablosundaki 2 "ortak barındırma alt alanı" satırıdır (bu, elle doğrulanmadı). Bu adların kökleri platform listesinde olmadığı için aday dosyasında "engel" görünürler ve insan "hayır" demelidir. 2026/5 bu denetimde yoktur, çünkü Aşama 0 onu indirmemişti; o dosya biçimi yalnızca sentetik bir testle sınandı.
+
+**Dürüstlük notu:** Okuyucunun üç kuralı bu karşılaştırmaya bakılarak düzeltildi. İlk sürüm 175 kaydın 157'sini buluyordu. Düzeltmeler: cümle sınırı madde başlığında da biter, "internet siteleri ve sosyal medya hesabına erişimin" biçimi de tanınır, liste içindeki madde imli metin satırı listeyi bitirmez. Bu bir ölçüm değil, etiket okuma aracıdır. Karşılaştırılan etiketler zaten donmuştu ve hiçbiri değişmedi. Yine de araç bu 78 bültene göre ayarlandığı için, yeni bültenlerde ne kadar iyi çalıştığı ayrıca bilinmiyor. İnsan onayı bu yüzden zorunlu kalıyor.
+
+**Tasarımla kod arasındaki farklar (kodun güvenlik kuralı izlendi):**
+
+- Tasarım ortak barındırma alanlarının platform listesine eklenmesini önerdi. Ama normalleştirici PSL'nin özel bölümünü de kullanıyor. Bu yüzden bir kiracının "kayıtlı alan adı" kiracının kendisi oluyor ve listeye eklemek işe yaramazdı. Kontrol grubundaki E06 yöntemi kullanıldı: Ad bir de yalnızca ICANN bölümüyle indirgenir, sonuç farklıysa ad bir kiracıdır.
+- Tasarım "alan_adi sütununa kayıtlı alan adı yazılsın" diyor. İçe aktarıcı ise sütundaki adı olduğu gibi (normalleştirerek) saklıyor. Toplayıcı bu yüzden `alan_adi` sütununa kayıtlı alan adını yazar, listede geçen ad ayrı bir sütundadır.
+- Tasarım "429 ya da 5xx gelirse o günü bırak" diyor. Proje kuralı geri çekilmeli tekrar deneme istiyor. İkisi birleştirildi: bir kez bekleyip tekrar, sonra o gün bırak.
+- Güvenli çekici yalnızca metin döndürüyordu. PDF için aynı istek döngüsünü kullanan ham bayt yolu eklendi. SPK çekicisinde arşiv adresine izin yoktur.
+- Liste sayfasının HTML yapısı doğrulanmadı. Liste tarihi, bağlantının hep aynı tarafındaki tek tarihten alınır, yoksa boş kalır. 2027 sayfasının adresi doğrulanmadı. Yıl `--year` ile verilir.
+
+**Kadircan'ın kararları (bu kayıtta verilmedi):** 2026/80 ve sonrası ne zaman incelensin (81–89 hiç taranmadı). İsteklerde iletişim adresi olsun mu. Fazla çıkan 3 satırın kökleri platform listesine eklensin mi.
+
+## 2026-12-25: Kilitli test öncesi dört karar (2026/5, sertifika sınırı, sızıntı aralığı, G3'ün rolü)
+
+Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbir sonucu görülmeden verildi. Kod bu kayıttan sonra değişir.
+
+1. **2026/5 pozitiflere eklenir.** Aşama 0 bu bülteni dosya adı farklı olduğu için atlamıştı. Ekleme kural donmadan önce yapılır. Satırları Kadircan bültenden onaylar. Bülten ayar bölümüne (2026/1–18) düşer, test bölümü değişmez. Aşama 0 sayıları yeniden hesaplanır; eski sayı silinmez, yanına tarihli not yazılır. **Neden:** Atlama bir seçim değil, dosya adı hatasıydı. Bilinen bir eksiği bırakmak veriyi yanlış anlatır.
+2. **Ortak sertifika kenarı yalnızca en çok 10 adlı sertifikayla kurulur.** Sertifikada 10'dan fazla ad varsa o sertifika iki siteyi bağlamaz. **Neden:** Barındırma firmalarının çok adlı paylaşımlı sertifikaları ilgisiz siteleri aynı kümeye koyar. 10 sayısı bir ölçümden değil, sağduyudan gelir; bu bir sınırdır ve raporda yazar.
+3. **Sızıntı ölçütünde birincil aralık bülten düzeyindeki bootstrap aralığıdır.** Küme düzeyindeki aralık yalnızca bilgi olarak basılır. **Neden:** Birincil aralık projenin her yerinde bülten düzeyindedir. İki aralıktan sonuca göre birini seçme yolu kapanır.
+4. **G3 yalnızca betimleyicidir.** Yanlış alarm oranı hesaplanmaz; ham sayılar ve grubun neden küçük kaldığı yazılır. Ana yanlış alarm ölçüsü G4'ten gelir. **Neden:** İlk üç haftada (W47–W49) toplam 5 ad seçilebildi. Bu sayıyla verilen oran yanıltıcı olur.

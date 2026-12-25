@@ -17,6 +17,10 @@ internal static partial class ImportLog
     [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Satır {Row} reddedildi: {Reason} ({Detail})")]
     public static partial void Rejected(ILogger logger, int row, RowRejectionReason reason, string detail);
 
+    [LoggerMessage(EventId = 5, Level = LogLevel.Information,
+        Message = "Aday dosyası: onaylanmadığı için atlanan: {NotApproved}, engel türünde olmadığı için atlanan: {NotBlock}, içe aktarıldı işaretlenen bülten: {Bulletins}")]
+    public static partial void Skipped(ILogger logger, int notApproved, int notBlock, int bulletins);
+
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "Satır {Row} mevcut kayıtla çakışıyor, değiştirilmedi: {Detail}")]
     public static partial void Conflict(ILogger logger, int row, string detail);
 }

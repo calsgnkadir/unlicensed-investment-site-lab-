@@ -23,6 +23,9 @@ public enum SafeFetchStatus
     TooManyRedirects = 8,
 
     InvalidResponse = 9,
+
+    /// <summary>Koşullu isteğe 304: İçerik önceki çekmeden beri değişmedi, gövde gönderilmedi.</summary>
+    NotModified = 10,
 }
 
 public enum SafeFetchBlockReason

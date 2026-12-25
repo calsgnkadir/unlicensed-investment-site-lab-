@@ -53,6 +53,9 @@ using Microsoft.Extensions.Logging;
 //   dotnet run --project src/Fraud.Collectors -- control-g3a-trial [--lock-wait-minutes 360]
 //   (crt.sh kullanan üç komut crt.sh kilidini en çok bu kadar dakika bekler; 0 = beklemez. network durdurulmaz.)
 //   (Kontrol komutları yalnızca sayı basar; listeler data/private/control altına ve control_members tablosuna gider.)
+//   dotnet run --project src/Fraud.Collectors -- spk-bulletins-fetch [--year YYYY] [--all-pages true]   (yalnızca spk.gov.tr; günde en çok bir kez)
+//   dotnet run --project src/Fraud.Collectors -- spk-bulletins-extract                  (ağ yok; aday CSV data/private/spk/adaylar altına)
+//   (SPK komutları official_actions'a yazmaz. Onaylı CSV import-official-actions --file <yol> ile yüklenir.)
 //   dotnet run --project src/Fraud.Collectors -- commit-create --records <dosya> --name <ad> --public-out <dosya> [--previous <dosya>]
 //   dotnet run --project src/Fraud.Collectors -- commit-prove --opening <dosya> --index <i>
 //   dotnet run --project src/Fraud.Collectors -- commit-verify --public <dosya> --proof <dosya> [--record <ad>] [--previous <dosya>]
@@ -68,7 +71,8 @@ const string Usage =
     "ct-sample --tiles N [--log <ad>] [--max-requests M] [--verify-root true] | " +
     "archive-sample [--count N] [--seed <metin>] [--out <klasör>] | port-audit [--once true] | port-audit-exporter | " +
     "eval-run --mode <kip> --config <dosya> | net-describe --config <dosya> | signals-brands | commit-create | commit-prove | commit-verify | " +
-    "control-fetch-g1 | control-build-g1 | control-fetch-g2-wikidata | control-build-g2-wikidata | control-build-g3 | control-build-g4a | control-build-g4b | control-g3a-trial>";
+    "control-fetch-g1 | control-build-g1 | control-fetch-g2-wikidata | control-build-g2-wikidata | control-build-g3 | control-build-g4a | control-build-g4b | control-g3a-trial | " +
+    "spk-bulletins-fetch [--year YYYY] [--all-pages true] | spk-bulletins-extract>";
 
 var command = args.Length > 0 ? args[0] : string.Empty;
 if (command is not ("import-official-actions" or "collect-crtsh" or "collect-wayback" or "worker" or "quality-report"
@@ -76,7 +80,7 @@ if (command is not ("import-official-actions" or "collect-crtsh" or "collect-way
     or "collect-dns" or "collect-ripestat" or "collect-internetdb" or "dns-compare" or "port-audit" or "port-audit-exporter"
     or "eval-run" or "net-describe" or "signals-brands" or "commit-create" or "commit-prove" or "commit-verify"
     or "control-fetch-g1" or "control-build-g1" or "control-build-g2" or "control-fetch-g2-wikidata" or "control-build-g2-wikidata" or "control-build-g3" or "control-build-g4a"
-    or "control-build-g4b" or "control-g3a-trial"))
+    or "control-build-g4b" or "control-g3a-trial" or "spk-bulletins-fetch" or "spk-bulletins-extract"))
 {
     await Console.Error.WriteLineAsync(Usage).ConfigureAwait(false);
     return 64;
@@ -125,6 +129,12 @@ if (!string.IsNullOrWhiteSpace(fileArgument))
 }
 
 builder.Services.AddSingleton(importOptions);
+
+// SPK bülten ayarları her komutta doğrulanır: 5 saniyeden kısa aralık ya da SPK dışı adres yazılmışsa program başlamaz.
+var spkOptions = new Fraud.Collectors.SpkBulletins.SpkBulletinOptions();
+builder.Configuration.GetSection(Fraud.Collectors.SpkBulletins.SpkBulletinOptions.SectionName).Bind(spkOptions);
+spkOptions.Validate();
+builder.Services.AddSingleton(spkOptions);
 
 // DNS ayarı yalnızca DNS kullanan komutta zorunlu. Konum yazılmamışsa ölçüm hiç başlamaz (hiçbir sorgu gitmez).
 var workerSources = new WorkerOptions();
@@ -332,6 +342,21 @@ switch (command)
             .ConfigureAwait(false);
     }
 
+    case "spk-bulletins-fetch":
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await Fraud.Collectors.SpkBulletins.SpkBulletinCommands.FetchAsync(
+            scope.ServiceProvider, EvaluationCommands.ParseArgs(args.Skip(1).ToArray()), builder.Configuration["Git:Path"], Console.Out, stop.Token)
+            .ConfigureAwait(false);
+    }
+
+    case "spk-bulletins-extract":
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await Fraud.Collectors.SpkBulletins.SpkBulletinCommands.ExtractAsync(
+            scope.ServiceProvider, builder.Configuration["Git:Path"], Console.Out, stop.Token).ConfigureAwait(false);
+    }
+
     case "archive-sample":
     {
         var sampleOptions = new ArchiveSampleOptions
@@ -446,6 +471,7 @@ static async Task<int> ImportOfficialActionsAsync(IServiceProvider services, Off
 
     // Log yalnızca sayı, satır numarası ve neden içerir; alan adı yazılmaz.
     ImportLog.Finished(logger, report.ValidRows, report.Inserted, report.AlreadyPresent, report.NewDomains, report.Conflicts.Count, report.Rejections.Count);
+    ImportLog.Skipped(logger, report.SkippedNotApproved, report.SkippedNotBlock, report.BulletinsMarkedImported);
 
     foreach (var rejection in report.Rejections)
     {

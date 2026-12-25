@@ -22,7 +22,7 @@ namespace Fraud.Infrastructure.Fetching;
 /// </list>
 /// İçerik hiçbir zaman çalıştırılmaz, dosya olarak açılmaz; yalnızca metin olarak döner.
 /// </remarks>
-public sealed class SafeFetcher : ISafeFetcher, IDisposable
+public sealed class SafeFetcher : ISafeFetcher, ISafeBinaryFetcher, IDisposable
 {
     /// <summary>
     /// İstek en fazla HTTP/2 olur, asla HTTP/3'e yükseltilmez. HTTP/3 (QUIC) bağlantıları
@@ -73,10 +73,92 @@ public sealed class SafeFetcher : ISafeFetcher, IDisposable
         };
     }
 
-    public async Task<SafeFetchResult> FetchAsync(Uri url, CancellationToken cancellationToken = default)
+    public Task<SafeFetchResult> FetchAsync(Uri url, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(url);
+        return SendAsync(
+            url,
+            request => request.Headers.Accept.ParseAdd("text/html, text/plain;q=0.9"),
+            async (response, at, redirects, ct) =>
+            {
+                var status = (int)response.StatusCode;
+                return status is < 200 or > 299
+                    ? SafeFetchResult.Failed(SafeFetchStatus.HttpError, at, status, redirects)
+                    : await ReadBodyAsync(response, at, redirects, ct).ConfigureAwait(false);
+            },
+            failure => failure,
+            cancellationToken);
+    }
 
+    /// <summary>
+    /// Ham bayt çeker (ör. resmi kaynaktan PDF). Adres, yönlendirme, bağlantı anı, sıkıştırma ve süre kuralları
+    /// <see cref="FetchAsync"/> ile aynı döngüden geçer; yalnızca son yanıtın okunması farklıdır.
+    /// </summary>
+    /// <remarks>
+    /// İçerik türü hem bu isteğin listesinde hem çekicinin genel listesinde olmalıdır. Boyut sınırı ikisinin küçüğüdür.
+    /// Koşullu istek başlıkları yalnızca sözdizimi geçerliyse gönderilir; 304 cevabı <see cref="SafeFetchStatus.NotModified"/> olur.
+    /// </remarks>
+    public Task<SafeBinaryFetchResult> FetchBinaryAsync(SafeBinaryRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Url);
+        var maxBytes = Math.Min(request.MaxBytes, _options.MaxBodyBytes);
+        var accepted = request.AcceptedContentTypes
+            .Select(t => t.Trim().ToLowerInvariant())
+            .Where(t => _options.AllowedContentTypes.Contains(t, StringComparer.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return SendAsync(
+            request.Url,
+            message =>
+            {
+                foreach (var type in accepted)
+                {
+                    message.Headers.Accept.ParseAdd(type);
+                }
+
+                if (request.IfNoneMatch is { } etag && EntityTagHeaderValue.TryParse(etag, out var tag))
+                {
+                    message.Headers.IfNoneMatch.Add(tag);
+                }
+
+                if (request.IfModifiedSince is { } since)
+                {
+                    message.Headers.IfModifiedSince = since;
+                }
+            },
+            async (response, at, redirects, ct) =>
+            {
+                var status = (int)response.StatusCode;
+                if (status == 304)
+                {
+                    return new SafeBinaryFetchResult(SafeFetchStatus.NotModified, SafeFetchBlockReason.None, at, status, null, null,
+                        response.Headers.ETag?.ToString(), response.Content.Headers.LastModified, null, redirects);
+                }
+
+                if (status is < 200 or > 299)
+                {
+                    return SafeBinaryFetchResult.From(
+                        SafeFetchResult.Failed(SafeFetchStatus.HttpError, at, status, redirects), RetryAfter(response));
+                }
+
+                return await ReadBinaryBodyAsync(response, at, redirects, accepted, maxBytes, ct).ConfigureAwait(false);
+            },
+            failure => SafeBinaryFetchResult.From(failure),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Ortak istek döngüsü: adres denetimi, elle yönlendirme (her adımda yeniden denetim), toplam süre ve ağ hataları.
+    /// Bu döngü iki çekme yolunda da aynıdır; güvenlik kuralı tek yerde durur.
+    /// </summary>
+    private async Task<T> SendAsync<T>(
+        Uri url,
+        Action<HttpRequestMessage> configure,
+        Func<HttpResponseMessage, Uri, int, CancellationToken, Task<T>> readFinal,
+        Func<SafeFetchResult, T> fail,
+        CancellationToken cancellationToken)
+    {
         using var timeout = new CancellationTokenSource(_options.Timeout, _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         var current = url;
@@ -89,7 +171,7 @@ public sealed class SafeFetcher : ISafeFetcher, IDisposable
                 var block = SafeUrlPolicy.Check(current, _options);
                 if (block != SafeFetchBlockReason.None)
                 {
-                    return SafeFetchResult.Blocked(block, current, redirects);
+                    return fail(SafeFetchResult.Blocked(block, current, redirects));
                 }
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, current)
@@ -98,8 +180,8 @@ public sealed class SafeFetcher : ISafeFetcher, IDisposable
                     VersionPolicy = RequestVersionPolicy,
                 };
                 request.Headers.UserAgent.ParseAdd(_options.UserAgent);
-                request.Headers.Accept.ParseAdd("text/html, text/plain;q=0.9");
                 request.Headers.AcceptEncoding.ParseAdd("gzip, deflate, br");
+                configure(request);
 
                 using var response = await _client
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
@@ -111,12 +193,12 @@ public sealed class SafeFetcher : ISafeFetcher, IDisposable
                     var location = response.Headers.Location;
                     if (location is null)
                     {
-                        return SafeFetchResult.Failed(SafeFetchStatus.InvalidResponse, current, status, redirects);
+                        return fail(SafeFetchResult.Failed(SafeFetchStatus.InvalidResponse, current, status, redirects));
                     }
 
                     if (redirects >= _options.MaxRedirects)
                     {
-                        return SafeFetchResult.Failed(SafeFetchStatus.TooManyRedirects, current, status, redirects);
+                        return fail(SafeFetchResult.Failed(SafeFetchStatus.TooManyRedirects, current, status, redirects));
                     }
 
                     // Göreli yönlendirme bulunduğumuz adrese göre çözülür; sonra döngü başında yeniden denetlenir.
@@ -125,29 +207,87 @@ public sealed class SafeFetcher : ISafeFetcher, IDisposable
                     continue;
                 }
 
-                if (status is < 200 or > 299)
-                {
-                    return SafeFetchResult.Failed(SafeFetchStatus.HttpError, current, status, redirects);
-                }
-
-                return await ReadBodyAsync(response, current, redirects, linked.Token).ConfigureAwait(false);
+                return await readFinal(response, current, redirects, linked.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            return SafeFetchResult.Failed(SafeFetchStatus.Timeout, current, null, redirects);
+            return fail(SafeFetchResult.Failed(SafeFetchStatus.Timeout, current, null, redirects));
         }
         catch (HttpRequestException ex) when (IsBlockedAddress(ex))
         {
-            return SafeFetchResult.Blocked(SafeFetchBlockReason.AddressNotAllowed, current, redirects);
+            return fail(SafeFetchResult.Blocked(SafeFetchBlockReason.AddressNotAllowed, current, redirects));
         }
         catch (HttpRequestException)
         {
-            return SafeFetchResult.Failed(SafeFetchStatus.NetworkError, current, null, redirects);
+            return fail(SafeFetchResult.Failed(SafeFetchStatus.NetworkError, current, null, redirects));
         }
         catch (IOException)
         {
-            return SafeFetchResult.Failed(SafeFetchStatus.NetworkError, current, null, redirects);
+            return fail(SafeFetchResult.Failed(SafeFetchStatus.NetworkError, current, null, redirects));
+        }
+    }
+
+    private TimeSpan? RetryAfter(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        if (header?.Delta is { } delta)
+        {
+            return delta;
+        }
+
+        return header?.Date is { } date ? date - _timeProvider.GetUtcNow() : null;
+    }
+
+    private static async Task<SafeBinaryFetchResult> ReadBinaryBodyAsync(
+        HttpResponseMessage response, Uri at, int redirects, HashSet<string> accepted, long maxBytes, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        var headers = response.Content.Headers;
+        var mediaType = headers.ContentType?.MediaType?.Trim().ToLowerInvariant();
+        if (mediaType is null || !accepted.Contains(mediaType))
+        {
+            return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.UnsupportedContent, at, status, redirects));
+        }
+
+        if (headers.ContentLength > maxBytes)
+        {
+            return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.TooLarge, at, status, redirects));
+        }
+
+        var raw = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using (raw.ConfigureAwait(false))
+        {
+            var decoded = OpenDecoder(raw, headers.ContentEncoding);
+            if (decoded is null)
+            {
+                return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.UnsupportedContent, at, status, redirects));
+            }
+
+            await using (decoded.ConfigureAwait(false))
+            {
+                byte[]? bytes;
+                try
+                {
+                    bytes = await BoundedStreamReader.ReadAsync(decoded, maxBytes, ct).ConfigureAwait(false);
+                }
+                catch (InvalidDataException)
+                {
+                    return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.InvalidResponse, at, status, redirects));
+                }
+                catch (InvalidOperationException)
+                {
+                    return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.InvalidResponse, at, status, redirects));
+                }
+
+                if (bytes is null)
+                {
+                    return SafeBinaryFetchResult.From(SafeFetchResult.Failed(SafeFetchStatus.TooLarge, at, status, redirects));
+                }
+
+                return new SafeBinaryFetchResult(SafeFetchStatus.Success, SafeFetchBlockReason.None, at, status, mediaType, bytes,
+                    response.Headers.ETag?.ToString(), headers.LastModified, null, redirects);
+            }
         }
     }
 

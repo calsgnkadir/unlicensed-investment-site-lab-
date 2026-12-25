@@ -17,6 +17,9 @@ public enum CollectionSource
 
     /// <summary>Shodan InternetDB: IP için hazır pasif port verisi. Alan adına değil IP'ye bağlıdır.</summary>
     InternetDb = 6,
+
+    /// <summary>SPK bülten liste sayfası ve bülten PDF'leri (yalnızca spk.gov.tr). Alan adına bağlı değildir.</summary>
+    SpkBulletins = 7,
 }
 
 /// <summary>

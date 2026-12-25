@@ -78,6 +78,30 @@ public sealed class PublicSuffixDomainNormalizer : IDomainNameNormalizer
         return new PublicSuffixDomainNormalizer(text[..privateStart]);
     }
 
+    /// <summary>
+    /// Adın son etiketi Public Suffix List'te açıkça yazılı mı ya da RFC 2606 ile ayrılmış test soneki mi (<c>example</c>,
+    /// <c>test</c>)? <see cref="Normalize"/> bilinmeyen son etiketi PSL'nin varsayılan kuralıyla ("*") kabul eder. Serbest
+    /// metinden adres ayıklarken bu yetmez: "Ltd.Şti" ya da "08.01.2026" gibi yazılar ad sanılırdı. Bu yüzden metin taranırken
+    /// ayrıca bu denetim yapılır. Ayrılmış test sonekleri gerçek bir bültende geçemez; testlerdeki uydurma adlar bunlarla yazılır.
+    /// </summary>
+    public bool IsKnownTopLevelLabel(string asciiHost)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(asciiHost);
+        var last = asciiHost.TrimEnd('.');
+        last = last[(last.LastIndexOf('.') + 1)..];
+        string unicode;
+        try
+        {
+            unicode = Idn.GetUnicode(last);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        return unicode is "example" or "test" || _rules.Nested.ContainsKey(unicode);
+    }
+
     public DomainNormalizationResult Normalize(string? input)
     {
         if (string.IsNullOrWhiteSpace(input))

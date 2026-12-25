@@ -16,7 +16,9 @@ public sealed class PostgresFixture : IAsyncLifetime
     // docker-compose.yml ile aynı sürüm. Biri değişirse diğeri de değişmeli.
     public const string Image = "postgres:17.9-alpine3.23";
 
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
+    // Her test kendi veritabanını açar ve her veritabanının ayrı bir bağlantı havuzu olur. Boşta kalan havuz bağlantıları
+    // test sayısı arttıkça varsayılan 100 sınırını aşıp "too many clients" hatası veriyordu (paralel çalışmada rastgele testler).
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=400").Build();
 
     public async ValueTask InitializeAsync() => await _container.StartAsync();
 

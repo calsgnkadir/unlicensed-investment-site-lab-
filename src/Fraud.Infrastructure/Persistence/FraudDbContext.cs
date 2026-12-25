@@ -40,6 +40,8 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
 
     public DbSet<PortSnapshot> PortSnapshots => Set<PortSnapshot>();
 
+    public DbSet<SpkBulletin> SpkBulletins => Set<SpkBulletin>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -98,6 +100,56 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
         ConfigureCertificateTransparency(modelBuilder);
         ConfigureNetwork(modelBuilder);
         ConfigureControl(modelBuilder);
+        ConfigureSpkBulletins(modelBuilder);
+    }
+
+    private static void ConfigureSpkBulletins(ModelBuilder modelBuilder)
+    {
+        // SPK bültenleri. Bu tabloda alan adı yoktur (Kural 4): yalnızca numara, tarih, bağlantı, özet ve sayılar.
+        modelBuilder.Entity<SpkBulletin>(e =>
+        {
+            e.ToTable("spk_bulletins", t =>
+            {
+                // Numara "yıl/sıra" biçiminde ve yıl, sıra sütunlarıyla tutarlı olmalı (iki ayrı anahtar oluşmasın).
+                t.HasCheckConstraint("ck_spk_bulletins_number", "number = year::text || '/' || sequence::text");
+                t.HasCheckConstraint("ck_spk_bulletins_sequence", "sequence >= 1");
+                // Yalnızca SPK'nın kendi adresi. Bağlantı başka bir ana bilgisayara işaret edemez.
+                t.HasCheckConstraint("ck_spk_bulletins_url", "url ~ '^https://(www\\.)?spk\\.gov\\.tr/'");
+                t.HasCheckConstraint("ck_spk_bulletins_sha", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
+                t.HasCheckConstraint("ck_spk_bulletins_counts", "candidate_count >= 0 AND (page_count IS NULL OR page_count >= 0)");
+            });
+            e.HasKey(x => x.Number);
+            e.Property(x => x.Number).HasColumnName("number").HasMaxLength(16);
+            e.Property(x => x.Year).HasColumnName("year").IsRequired();
+            e.Property(x => x.Sequence).HasColumnName("sequence").IsRequired();
+            e.Property(x => x.Url).HasColumnName("url").HasMaxLength(512).IsRequired();
+            e.Property(x => x.DownloadedUrl).HasColumnName("downloaded_url").HasMaxLength(512);
+            e.Property(x => x.ListingDate).HasColumnName("listing_date");
+            e.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at").IsRequired();
+            e.Property(x => x.LastListedAt).HasColumnName("last_listed_at").IsRequired();
+            e.Property(x => x.Backfill).HasColumnName("backfill").IsRequired();
+            e.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16).IsRequired();
+            e.Property(x => x.LastErrorKind).HasColumnName("last_error_kind").HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.FetchedAt).HasColumnName("fetched_at");
+            e.Property(x => x.Sha256).HasColumnName("sha256").HasMaxLength(64);
+            e.Property(x => x.ByteCount).HasColumnName("byte_count");
+            e.Property(x => x.ETag).HasColumnName("etag").HasMaxLength(256);
+            e.Property(x => x.LastModified).HasColumnName("last_modified");
+            e.Property(x => x.HeaderNumber).HasColumnName("header_number").HasMaxLength(16);
+            e.Property(x => x.HeaderDate).HasColumnName("header_date");
+            e.Property(x => x.PageCount).HasColumnName("page_count");
+            e.Property(x => x.CandidateCount).HasColumnName("candidate_count").IsRequired();
+            // Bayrak kümesi tamsayı olarak tutulur (SpkReviewReasons); 0 = inceleme gerekmiyor.
+            e.Property(x => x.ReviewReasons).HasColumnName("review_reasons").HasConversion<int>().IsRequired();
+            e.Property(x => x.ExtractedSha256).HasColumnName("extracted_sha256").HasMaxLength(64);
+            e.Property(x => x.ExtractedAt).HasColumnName("extracted_at");
+            e.Property(x => x.CandidateFileSha256).HasColumnName("candidate_file_sha256").HasMaxLength(64);
+            e.Property(x => x.ContentChangedAt).HasColumnName("content_changed_at");
+            e.Ignore(x => x.NeedsDownload);
+            e.Ignore(x => x.NeedsExtraction);
+
+            e.HasIndex(x => new { x.Year, x.Sequence }).IsUnique().HasDatabaseName("ux_spk_bulletins_year_sequence");
+        });
     }
 
     private static void ConfigureControl(ModelBuilder modelBuilder)

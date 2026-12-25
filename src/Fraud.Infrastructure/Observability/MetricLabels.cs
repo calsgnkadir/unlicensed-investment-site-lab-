@@ -38,7 +38,7 @@ public static partial class MetricLabels
 
     /// <summary>Tazelik ölçülen tablolar. Sorgular sabittir (DataFreshnessMonitor).</summary>
     public static IReadOnlyList<string> FreshnessTables { get; } =
-        ["official_actions", "collection_log", "ct_candidates", "ct_log_state", "dns_snapshots", "ip_asn_snapshots", "port_snapshots"];
+        ["official_actions", "collection_log", "ct_candidates", "ct_log_state", "dns_snapshots", "ip_asn_snapshots", "port_snapshots", "spk_bulletins"];
 
     /// <summary>Anahtar başına değer denetimi. Anahtarlar OpenTelemetry biçimindedir (Prometheus'ta nokta alt çizgi olur).</summary>
     private static readonly FrozenDictionary<string, Func<string, bool>> Validators = new Dictionary<string, Func<string, bool>>(StringComparer.Ordinal)

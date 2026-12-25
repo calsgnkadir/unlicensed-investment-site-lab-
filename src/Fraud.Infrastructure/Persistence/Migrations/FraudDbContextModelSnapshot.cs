@@ -1063,6 +1063,141 @@ namespace Fraud.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Fraud.Domain.OfficialActions.SpkBulletin", b =>
+                {
+                    b.Property<string>("Number")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("number");
+
+                    b.Property<bool>("Backfill")
+                        .HasColumnType("boolean")
+                        .HasColumnName("backfill");
+
+                    b.Property<long?>("ByteCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("byte_count");
+
+                    b.Property<int>("CandidateCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("candidate_count");
+
+                    b.Property<string>("CandidateFileSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("candidate_file_sha256");
+
+                    b.Property<DateTimeOffset?>("ContentChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("content_changed_at");
+
+                    b.Property<string>("DownloadedUrl")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("downloaded_url");
+
+                    b.Property<string>("ETag")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("etag");
+
+                    b.Property<DateTimeOffset?>("ExtractedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("extracted_at");
+
+                    b.Property<string>("ExtractedSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("extracted_sha256");
+
+                    b.Property<DateTimeOffset?>("FetchedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fetched_at");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_seen_at");
+
+                    b.Property<DateOnly?>("HeaderDate")
+                        .HasColumnType("date")
+                        .HasColumnName("header_date");
+
+                    b.Property<string>("HeaderNumber")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("header_number");
+
+                    b.Property<string>("LastErrorKind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("last_error_kind");
+
+                    b.Property<DateTimeOffset>("LastListedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_listed_at");
+
+                    b.Property<DateTimeOffset?>("LastModified")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_modified");
+
+                    b.Property<DateOnly?>("ListingDate")
+                        .HasColumnType("date")
+                        .HasColumnName("listing_date");
+
+                    b.Property<int?>("PageCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("page_count");
+
+                    b.Property<int>("ReviewReasons")
+                        .HasColumnType("integer")
+                        .HasColumnName("review_reasons");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("Sha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sha256");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("url");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer")
+                        .HasColumnName("year");
+
+                    b.HasKey("Number");
+
+                    b.HasIndex("Year", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("ux_spk_bulletins_year_sequence");
+
+                    b.ToTable("spk_bulletins", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_spk_bulletins_counts", "candidate_count >= 0 AND (page_count IS NULL OR page_count >= 0)");
+
+                            t.HasCheckConstraint("ck_spk_bulletins_number", "number = year::text || '/' || sequence::text");
+
+                            t.HasCheckConstraint("ck_spk_bulletins_sequence", "sequence >= 1");
+
+                            t.HasCheckConstraint("ck_spk_bulletins_sha", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
+
+                            t.HasCheckConstraint("ck_spk_bulletins_url", "url ~ '^https://(www\\.)?spk\\.gov\\.tr/'");
+                        });
+                });
+
             modelBuilder.Entity("Fraud.Domain.Archives.ArchiveSnapshot", b =>
                 {
                     b.HasOne("Fraud.Domain.DomainNames.DomainName", "Domain")

@@ -161,6 +161,18 @@ groups:
           summary: "{{ $labels.table }} tablosuna uzun süredir yeni satır gelmiyor ({{ if gt $value 1.0 }}{{ $value | humanizeDuration }}{{ else }}tablo boş veya tazelik ölçülmüyor{{ end }})"
           description: "Toplayıcı çalışıyor görünse de veri gelmiyor olabilir. Panelde 'Veri tazeliği' satırı."
 
+      # SPK bülten toplayıcısı (2026-12-25): spk-bulletins-fetch günde bir kez çalışır; her başarılı liste okuması
+      #   spk_bulletins.last_listed_at alanını günceller. 8 günden eski = art arda 7 günden uzun başarısız (1 gün pay).
+      #   Tablo hiç dolmadıysa (toplayıcı henüz kurulmadı) seri yoktur ve uyarı çıkmaz; bu bilerek böyle.
+      - alert: SpkBulletinsStale
+        expr: fraud_data_newest_row_age_seconds{table="spk_bulletins"} > 691200
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SPK bülten listesi 8 gündür başarıyla okunamadı ({{ $value | humanizeDuration }})"
+          description: "Kontrol: docker compose --profile tools run --rm tools spk-bulletins-fetch çıktısı ve collection_log (source=SpkBulletins)."
+
       # Docker veri diskinde 10 GB'tan az boş yer (install.sh 20 GB altında uyarır). Veritabanı ve Prometheus bu diskte.
       - alert: DiskLow
         expr: fraud_disk_available_bytes < 10e9
