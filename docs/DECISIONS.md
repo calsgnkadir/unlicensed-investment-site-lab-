@@ -335,3 +335,11 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 **Neden:** Amaç, ilgisiz siteleri bağlayan ortak barındırma sertifikalarını elemekti. DNS adı sayılsaydı tek bir sitenin 11 alt adını taşıyan sertifika da elenir, gerçek bir bağ kaçardı.
 
 **Sınırlar:** Public Suffix List'in özel bölümündeki barındırma servislerinde her müşterinin alt adı ayrı site sayılır. Bir ad bile çözülemezse site sayısı "bilinmiyor" olur ve kenar kurulmaz. Yalnız istisna aynıdır: Bildiğimiz adlar zaten 10'dan fazla ayrı siteye aitse sertifika kesin olarak "çok siteli"dir.
+
+## 2026-12-26: Haftalık G3 kurulumu 2026-W51'den itibaren bırakılır
+
+**Karar (Kadircan, sinyal sonucu görülmeden):** G3 kurulumu W51'den itibaren çalıştırılmaz. G3, W47'de seçilen 5 adla raporda betimleyici olarak kalır. G4b haftalık kurulumu aynı kuralla sürer.
+
+**Neden:** W48, W49 ve W50'de G3 için 600'er crt.sh sorgusu yapıldı ve hiç ad seçilemedi. G3'ten oran hesaplanmayacağı zaten kararlaştırılmıştı (2026-12-25, karar 4). Her deneme yaklaşık 5,5 saat ve 600 istek harcıyordu. crt.sh'in dakikada 5 istek sınırı olduğu için süre hızlandırılamaz.
+
+**Bedeli:** Zor negatifler (finans kelimeli yeni ve normal siteler) için ölçüm yok. Sistemin en çok yanılabileceği grup budur ve raporda açık bir sınır olarak yazılır. W51'in yarıda kesilen G3 denemesi tekrarlanmaz.

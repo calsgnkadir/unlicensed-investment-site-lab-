@@ -501,7 +501,7 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
 - 2026-12-26 (hafta 2026-W50 kurulum sonucu ve W51'in kesilen denemesi, sinyal sonucu görülmeden):
   - **G3 W50:** 0 alan adı seçildi, taahhüt oluşmadı. 600 crt.sh sorgusu, 192 hata (E20, %32; 40'ı 5xx, 152'si diğer), 327 yeni değil, 81 crt.sh kaydı yok. Pozitifle çakışan (E01): K'da 4. Başka grupta (E02): N'de 1.
   - **G4b W50:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w50.json`. 600 sorgu, 165 hata (E20, %28; 15'i 5xx, 150'si diğer), 98 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 77, Old'da 214.
-  - **G3 W51, ilk deneme sonuçsuz:** 2026-12-26'da bilgisayar kurulum sürerken kapandı. Hiçbir çıktı dosyası ve taahhüt oluşmadı, hiçbir sonuç görülmedi. Aynı kuralla yeniden çalıştırılacak.
+  - **G3 W51, ilk deneme sonuçsuz:** 2026-12-26'da bilgisayar kurulum sürerken kapandı. Hiçbir çıktı dosyası ve taahhüt oluşmadı, hiçbir sonuç görülmedi. Aynı gün alınan kararla G3 kurulumu W51'den itibaren bırakıldı (`docs/DECISIONS.md`, 2026-12-26), bu yüzden deneme tekrarlanmaz. G4b sürer.
 
 - 2026-12-25 (hafta 2026-W49 kurulum sonucu, sinyal sonucu görülmeden; kurulum haftanın tarihlerine göre seçer):
   - **G3 W49:** 0 alan adı seçildi, taahhüt oluşmadı. 600 crt.sh sorgusu, 181 hata (E20, %30; 19'u 5xx, 162'si diğer), 354 yeni değil, 65 crt.sh kaydı yok. Pozitifle çakışan (E01): K'da 9. Başka grupta (E02): K'da 3, N'de 1.
