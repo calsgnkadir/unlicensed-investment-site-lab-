@@ -126,7 +126,7 @@ public sealed class NetworkAnalysisTests
     [InlineData(10, 1, 0, 0)]
     [InlineData(11, 0, 1, 0)]
     [InlineData(null, 0, 0, 1)]
-    public void Shared_certificate_links_only_up_to_ten_known_names(int? names, int edges, int overLimit, int unknown)
+    public void Shared_certificate_links_only_up_to_ten_known_sites(int? names, int edges, int overLimit, int unknown)
     {
         var known = Decision.AddDays(-10);
         var positives = new List<Subject> { Positive("p1"), Positive("p2"), Positive("p3") };
@@ -170,8 +170,8 @@ public sealed class NetworkAnalysisTests
         var text = PositiveClusters.ToText(
             PositiveClusters.Analyze([Positive("p1"), Positive("p2")], observations, Index([]).ProfileOf, new EvaluationConfig()), 10);
 
-        Assert.Contains("10'dan fazla ad=6, ad sayısı bilinmiyor=<5", text, StringComparison.Ordinal);
-        Assert.Contains("ad sayısı sertifikanın kendisinden okunur", text, StringComparison.Ordinal);
+        Assert.Contains("10'dan fazla site=6, site sayısı bilinmiyor=<5", text, StringComparison.Ordinal);
+        Assert.Contains("ayrı site sayısı sertifikanın kendisinden okunur", text, StringComparison.Ordinal);
     }
 
     [Fact]

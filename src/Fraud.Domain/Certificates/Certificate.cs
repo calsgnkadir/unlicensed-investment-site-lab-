@@ -66,7 +66,7 @@ public sealed class Certificate
 
     /// <summary>
     /// Aynı adların farklı kayıtlı alan adı sayısı ("*.ornek.example" ile "ornek.example" iki DNS adı, tek kayıtlı alan adıdır).
-    /// Bir ad bile normalleştirilemediyse <c>null</c>. Yalnızca saklanır; küme kuralı bunu KULLANMAZ (karar bekliyor).
+    /// Bir ad bile normalleştirilemediyse <c>null</c>. Küme kuralının 10 sınırı bu sayıya bakar (karar 2026-12-26).
     /// </summary>
     public int? SanRegistrableDomainCount { get; private set; }
 

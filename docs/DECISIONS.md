@@ -327,3 +327,11 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 - Yalnızca ad **sayısı** saklanır. Adların kendisi saklanmaz, loga ve rapora yazılmaz: Listede SPK kararı olmayan siteler olabilir (Kural 4).
 - Tam sayı alınamazsa sertifika "ad sayısı bilinmiyor" sayılır ve kenar kurmaz. İstisna: Elimizdeki alt sınır zaten 10'u aşıyorsa sertifika kesin olarak "çok adlı"dır.
 - Çekme, kural donmadan ve kilitli testten önce yapılır.
+
+## 2026-12-26: 10 sınırı DNS adını değil ayrı siteyi sayar
+
+**Karar (Kadircan, sinyal ve küme sonucu görülmeden):** Ortak sertifika kenarı için sınır, sertifikadaki DNS adı sayısına değil **ayrı kayıtlı alan adı** sayısına uygulanır. En çok 10 ayrı site varsa kenar kurulur. 2026-12-25 karar 2'nin sayısı (10) değişmedi, neyin sayıldığı netleşti.
+
+**Neden:** Amaç, ilgisiz siteleri bağlayan ortak barındırma sertifikalarını elemekti. DNS adı sayılsaydı tek bir sitenin 11 alt adını taşıyan sertifika da elenir, gerçek bir bağ kaçardı.
+
+**Sınırlar:** Public Suffix List'in özel bölümündeki barındırma servislerinde her müşterinin alt adı ayrı site sayılır. Bir ad bile çözülemezse site sayısı "bilinmiyor" olur ve kenar kurulmaz. Yalnız istisna aynıdır: Bildiğimiz adlar zaten 10'dan fazla ayrı siteye aitse sertifika kesin olarak "çok siteli"dir.

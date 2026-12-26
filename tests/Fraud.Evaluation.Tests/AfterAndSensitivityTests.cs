@@ -251,7 +251,7 @@ public sealed class AfterAndSensitivityTests
 
         Assert.Equal(0, report.Sensitivity!.Excluded);
         Assert.Equal(new SkippedCertificates(1, 0), report.Sensitivity.Skipped);
-        Assert.Contains("10'dan fazla ad=<5, ad sayısı bilinmiyor=<5", report.ToText(), StringComparison.Ordinal);
+        Assert.Contains("10'dan fazla site=<5, site sayısı bilinmiyor=<5", report.ToText(), StringComparison.Ordinal);
     }
 
     [Fact]

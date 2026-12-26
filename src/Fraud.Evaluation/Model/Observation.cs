@@ -26,11 +26,11 @@ public static class ObservationKinds
 /// ileriye dönük testte arşiv için <c>KnownAt = ObservedAt</c>).</param>
 /// <param name="Value">Kısa değer: sertifikada sertifika kimliği, <see cref="ObservationKinds.Name"/> gözleminde kayıtlı alan adı.
 /// Kişi verisi taşımaz. Ad yalnızca bellekte durur; rapor ve metin çıktıları <c>Value</c>'yu hiç basmaz (Kural 4).</param>
-/// <param name="NameCount">Yalnızca sertifikada: bu verilişin farklı DNS adı sayısı. Ya sertifikanın kendisinden okunan
-/// TAM sayıdır ya da tam sayı yoksa 10'u aşan bir alt sınırdır (gerçek sayı daha büyük olabilir, "çok adlı" kesindir).
+/// <param name="SiteCount">Yalnızca sertifikada: bu verilişteki ayrı site (kayıtlı alan adı) sayısı. Ya sertifikanın kendisinden okunan
+/// TAM sayıdır ya da tam sayı yoksa 10'u aşan bir alt sınırdır (gerçek sayı daha büyük olabilir, "çok siteli" kesindir).
 /// İkisi de yoksa <c>null</c>: bilinmiyor.</param>
 public sealed record Observation(
-    string SubjectId, string Kind, DateTimeOffset KnownAt, DateTimeOffset ObservedAt, string? Value = null, int? NameCount = null);
+    string SubjectId, string Kind, DateTimeOffset KnownAt, DateTimeOffset ObservedAt, string? Value = null, int? SiteCount = null);
 
 /// <summary>
 /// "Bu kayıt ne zaman bilinir sayılır?" kuralı. Saf fonksiyonlar; yükleyici her kaydı bunlardan geçirir.

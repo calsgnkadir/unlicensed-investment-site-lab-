@@ -428,11 +428,11 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
 
     /// <summary>
     /// DECISIONS 2026-12-26, üç durum: (1) tam sayı varsa o kullanılır, ön ya da son sertifikadan birinde olması yeter; (2) yoksa
-    /// 10'u aşan alt sınır verilir (ön 6 ad + son 6 ad, biri ortak = 11); (3) alt sınır 10 ya da altıysa null: bilinmiyor.
-    /// Sayının okunduğu an (karardan sonra) KnownAt'ı değiştirmez.
+    /// 10'u aşan alt sınır verilir (ön 6 site + son 6 site, biri ortak = 11); (3) alt sınır 10 ya da altıysa null: bilinmiyor.
+    /// Sayılan ayrı sitedir: 11 alt adlı tek site 1 sayılır, DNS adı sayısı (12) kullanılmaz. Sayının okunduğu an (karardan sonra) KnownAt'ı değiştirmez.
     /// </summary>
     [Fact]
-    public async Task Certificate_name_count_is_exact_or_a_bound_over_ten_or_unknown()
+    public async Task Certificate_site_count_is_exact_or_a_bound_over_ten_or_unknown()
     {
         await using var db = await postgres.CreateMigratedContextAsync();
         var ct = TestContext.Current.CancellationToken;
@@ -443,20 +443,23 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         await db.SaveChangesAsync(ct);
         var notBefore = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var notAfter = notBefore.AddDays(90);
-        var pre = Enumerable.Range(0, 6).Select(i => "a" + i + ".poz-d.example").ToArray();
-        var final = Enumerable.Range(5, 6).Select(i => "a" + i + ".poz-d.example").ToArray();
+        var pre = Enumerable.Range(0, 6).Select(i => "a.site" + i + ".example").ToArray();
+        var final = Enumerable.Range(5, 6).Select(i => "a.site" + i + ".example").ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO certificates (crtsh_id, serial_number, issuer_ca_id, issuer_name, common_name, names, not_before, not_after, logged_at, is_precertificate, observed_at)
             VALUES (21, 'aa', 7, 'C=US, O=Test CA', NULL, {pre}, {notBefore}, {notAfter}, NULL, TRUE, {Now}),
                    (22, 'aa', 7, 'C=US, O=Test CA', NULL, {final}, {notBefore}, {notAfter}, NULL, FALSE, {Now}),
                    (23, 'bb', 7, 'C=US, O=Test CA', NULL, {Array.Empty<string>()}, {notBefore}, {notAfter}, NULL, FALSE, {Now})
             """, ct);
-        var ten = pre.Concat(final).Distinct().Take(10).ToArray(); // tam 10 farklı ad: alt sınır 10'u aşmıyor
+        var ten = pre.Concat(final).Distinct().Take(10).ToArray(); // tam 10 farklı site: alt sınır 10'u aşmıyor
+        var oneSite = Enumerable.Range(0, 11).Select(i => "a" + i + ".poz-d.example").ToArray(); // 11 ad, tek site: alt sınır 1
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO certificates (crtsh_id, serial_number, issuer_name, names, not_before, not_after, observed_at, san_name_count, san_status, san_checked_at)
-            VALUES (24, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, 10, 'Known', {Now}),
-                   (25, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, 'FetchFailed', {Now}),
-                   (26, 'dd', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, 'Unreadable', {Now})
+            INSERT INTO certificates (crtsh_id, serial_number, issuer_name, names, not_before, not_after, observed_at, san_name_count, san_registrable_domain_count, san_status, san_checked_at)
+            VALUES (24, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, 12, 10, 'Known', {Now}),
+                   (25, 'cc', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, NULL, 'FetchFailed', {Now}),
+                   (26, 'dd', 'C=US, O=Test CA', {ten}, {notBefore}, {notAfter}, {Now}, NULL, NULL, 'Unreadable', {Now}),
+                   (27, 'ee', 'C=US, O=Test CA', {oneSite}, {notBefore}, {notAfter}, {Now}, NULL, NULL, 'FetchFailed', {Now}),
+                   (28, 'ff', 'C=US, O=Test CA', {oneSite}, {notBefore}, {notAfter}, {Now}, 11, 1, 'Known', {Now})
             """, ct);
         foreach (var id in await db.Certificates.Select(x => x.Id).ToListAsync(ct))
         {
@@ -466,11 +469,13 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         var data = await new EvaluationDataLoader(db, new PublicSuffixDomainNormalizer(), new byte[32])
             .LoadAsync(null, KnownAtPolicy.DefaultArchiveDelay, prospective: false, ct);
 
-        var counts = data.Observations.Where(o => o.Kind == ObservationKinds.Certificate).ToLookup(o => o.Value, o => o.NameCount);
+        var counts = data.Observations.Where(o => o.Kind == ObservationKinds.Certificate).ToLookup(o => o.Value, o => o.SiteCount);
         Assert.Equal([11, 11], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "aa")]);
         Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "bb")]);
         Assert.Equal([10, 10], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "cc")]);
         Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "dd")]);
+        Assert.Equal([null], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "ee")]);
+        Assert.Equal([1], counts[EvaluationDataLoader.IssuanceId("C=US, O=Test CA", "ff")]);
         Assert.All(data.Observations.Where(o => o.Kind == ObservationKinds.Certificate), o => Assert.Equal(notBefore, o.KnownAt));
     }
 
@@ -480,8 +485,8 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
     [InlineData(null, 11, 11)]
     [InlineData(null, 10, null)]
     [InlineData(null, 0, null)]
-    public void Known_name_count_prefers_exact_and_never_guesses(int? exact, int lowerBound, int? expected) =>
-        Assert.Equal(expected, EvaluationDataLoader.KnownNameCount(exact, lowerBound));
+    public void Known_site_count_prefers_exact_and_never_guesses(int? exact, int lowerBound, int? expected) =>
+        Assert.Equal(expected, EvaluationDataLoader.KnownSiteCount(exact, lowerBound));
 
     [Theory]
     [InlineData("00:AB:12", "ab12")]

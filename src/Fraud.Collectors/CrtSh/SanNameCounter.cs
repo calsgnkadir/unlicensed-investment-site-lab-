@@ -55,22 +55,30 @@ public static class SanNameCounter
         var domains = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in names)
         {
-            try
+            if (RegistrableDomainOf(name, normalizer) is not { } domain)
             {
-                // Normalleştirici "*" etiketini kabul etmez; joker adın kayıtlı alan adı, yıldızsız adınkiyle aynıdır.
-                if (normalizer.Normalize(name.StartsWith("*.", StringComparison.Ordinal) ? name[2..] : name).Value is not { } domain)
-                {
-                    return null;
-                }
+                return null; // DNS adı sayısı yine geçerlidir, kaybedilmez
+            }
 
-                domains.Add(domain.RegistrableDomain);
-            }
-            catch (ArgumentException)
-            {
-                return null; // bozuk punycode; DNS adı sayısı yine geçerlidir, kaybedilmez
-            }
+            domains.Add(domain);
         }
 
         return domains.Count;
+    }
+
+    /// <summary>Bir DNS adının kayıtlı alan adı; çözülemezse <c>null</c>. Tam sayı ve yükleyicideki alt sınır aynı kuralı kullanır.</summary>
+    public static string? RegistrableDomainOf(string name, IDomainNameNormalizer normalizer)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(normalizer);
+        try
+        {
+            // Normalleştirici "*" etiketini kabul etmez; joker adın kayıtlı alan adı, yıldızsız adınkiyle aynıdır.
+            return normalizer.Normalize(name.StartsWith("*.", StringComparison.Ordinal) ? name[2..] : name).Value?.RegistrableDomain;
+        }
+        catch (ArgumentException)
+        {
+            return null; // bozuk punycode
+        }
     }
 }

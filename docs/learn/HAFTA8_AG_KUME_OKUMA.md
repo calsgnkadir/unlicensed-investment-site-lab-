@@ -10,9 +10,9 @@ Nasıl çalışacaksın:
 4. Bölüm 4'te bilinen sınırları ve kodda açık noktaları oku.
 5. Bölüm 5'teki sınama sorularını cevaplara bakmadan cevapla. Cevaplar en altta.
 
-Satır numaraları 2026-12-26 tarihli main koduna göre (478ba51). 2026-12-25 ve 26'da değişen kuralların kısa okuması Bölüm 2.13'te. Kod değişirse fonksiyon adıyla ara. Önce [HAFTA7_SINYAL_OKUMA.md](HAFTA7_SINYAL_OKUMA.md) bitmiş olmalı: `AsOfView`, `DayGrid`, küçük hücre kuralı, tümleyen kuralı ve `Splitter` burada bilindiği varsayılıyor.
+Satır numaraları 2026-12-26 tarihli main koduna göre (478ba51). 2026-12-25 ve 26'da değişen kuralların kısa okuması Bölüm 2.13'te. Sertifika sayısı kuralı bu commit'ten sonra değişti, 2.13 A ve E güncel hâlini fonksiyon adlarıyla anlatıyor. Kod değişirse fonksiyon adıyla ara. Önce [HAFTA7_SINYAL_OKUMA.md](HAFTA7_SINYAL_OKUMA.md) bitmiş olmalı: `AsOfView`, `DayGrid`, küçük hücre kuralı, tümleyen kuralı ve `Splitter` burada bilindiği varsayılıyor.
 
-Ön okuma: [DECISIONS.md](../DECISIONS.md) içindeki şu kayıtlar: Hafta 8 ağ betimlemesi tablosu, "2026-11-24: Karardan sonraki ağ durumu ayrı bölümde", "2026-11-25: Küme kararları", "2026-11-29: Karardan sonraki ağ bölümü, duyarlılık satırı ve dört küçük düzeltme", 2026-12-25 kayıtları (kontrol kurulumu ve "Kilitli test öncesi dört karar") ile iki 2026-12-26 kaydı. [KONTROL_GRUBU_YONTEMI.md](../research/KONTROL_GRUBU_YONTEMI.md) 7.5 (küme kenarları).
+Ön okuma: [DECISIONS.md](../DECISIONS.md) içindeki şu kayıtlar: Hafta 8 ağ betimlemesi tablosu, "2026-11-24: Karardan sonraki ağ durumu ayrı bölümde", "2026-11-25: Küme kararları", "2026-11-29: Karardan sonraki ağ bölümü, duyarlılık satırı ve dört küçük düzeltme", 2026-12-25 kayıtları (kontrol kurulumu ve "Kilitli test öncesi dört karar") ile 2026-12-26 kayıtları. [KONTROL_GRUBU_YONTEMI.md](../research/KONTROL_GRUBU_YONTEMI.md) 7.5 (küme kenarları).
 
 ---
 
@@ -101,7 +101,7 @@ Satır numaraları 2026-12-26 tarihli main koduna göre (478ba51). 2026-12-25 ve
 | [PositiveClusters.cs:41–58](../../src/Fraud.Evaluation/Clustering/PositiveClusters.cs) | Üç kenar kuralını söyle. Görünüm kuralı ne? Belirlenimcilik nasıl sağlanıyor? |
 | PositiveClusters.cs:61–65 | `MinStemLength = 5`. Neden marka listesindeki sınırla aynı sayı? |
 | PositiveClusters.cs:81–94 | **`NameStem`.** Soldaki etiket → `Fold` (punycode, Türkçe harf, küçük harf) → rakamlar atılır → uçtaki tireler atılır → en az 5 karakter. Benzerlik değil, **birebir eşitlik**. `borsa-24` → `borsa`, `1234` → `null`. Neden rakamdan ibaret bir ad boş gövde verip hiçbir şeyi bağlamamalı? |
-| PositiveClusters.cs:96–172 | **`Edges`.** Her pozitif için anahtarlar üretiliyor, aynı anahtarı paylaşanlar bağlanıyor. Çok adlı ya da ad sayısı bilinmeyen sertifika bağlamıyor (:148–162, Bölüm 2.13 A). |
+| PositiveClusters.cs:96–172 | **`Edges`.** Her pozitif için anahtarlar üretiliyor, aynı anahtarı paylaşanlar bağlanıyor. Çok siteli ya da site sayısı bilinmeyen sertifika bağlamıyor (:148–162, Bölüm 2.13 A). |
 | PositiveClusters.cs:114–115 | Her pozitif **kendi** karar gününden önceki görünümle (`AsOfView.Create(s, referans − 1 tik, ...)`). Sinyallerle aynı kural. |
 | PositiveClusters.cs:116–123 | Sertifika anahtarı: veriliş kimliği (`c-…`). Ön sertifika ile son hal aynı kimliği taşır (Hafta 7). |
 | PositiveClusters.cs:125–128 | Ad gövdesi anahtarı. Ad zaman taşımaz. |
@@ -138,7 +138,7 @@ Satır numaraları 2026-12-26 tarihli main koduna göre (478ba51). 2026-12-25 ve
 |---|---|
 | [EvaluationRunner.cs:51–52](../../src/Fraud.Evaluation/Running/EvaluationRunner.cs) | `Sensitivity` özelliği. İleriye dönük testte neden yok? ([AfterAndSensitivityTests.cs:315–325](../../tests/Fraud.Evaluation.Tests/AfterAndSensitivityTests.cs)) |
 | EvaluationRunner.cs:102–105 | Satır recall'un hemen altına basılıyor. |
-| EvaluationRunner.cs:354–359 | `ClusterSensitivity`: çıkarılan sayı, çıkarılmış recall, ağ kenarı kullanıldı mı, ad sayısı kuralı yüzünden kenar kurmayan sertifikalar. |
+| EvaluationRunner.cs:354–359 | `ClusterSensitivity`: çıkarılan sayı, çıkarılmış recall, ağ kenarı kullanıldı mı, site sayısı kuralı yüzünden kenar kurmayan sertifikalar. |
 | EvaluationRunner.cs:374–380 | `Run` isteğe bağlı bir `networkProfileOf` alıyor. `withSensitivity: false` yalnızca ablasyon için (:396–399). |
 | EvaluationRunner.cs:435–440 | Rapor `with { ... }` ile iki ek alanla kopyalanıyor (Hafta 7 rehberi 2.14, not 1). |
 | EvaluationRunner.cs:443–466 | **`SensitivityOf`.** Eşik ve tahminler **değişmiyor** (:444). Bütün pozitifler kümeleniyor (:453–454). Ayar pozitifleri (:455). Ağ profili yoksa boş profil (:456): Ağ kenarı yok, sertifika ve ad gövdesi kenarları var. Çıkarılan test pozitifleri (:460), küçültülmüş test kümesi (:461). Kontroller neden çıkarılmıyor (:445)? Recall aynı tahminlerle ama ayrı bir tohum ekiyle (`"|sensitivity"`, :464) hesaplanıyor. Neden ayrı tohum? |
@@ -222,21 +222,21 @@ Bunun için L'nin ayarda ya da testte olması gerekmiyor. Dışarıda kalan bir 
 
 A, B ve C'nin kararları hiçbir sinyal ya da ağ sonucu görülmeden verildi. Her parçayı oku, kodu aç, sonra Bölüm 5'teki S21–S30'u cevapla. Örneklerdeki sayılar uydurmadır.
 
-**A. Ortak sertifika kenarı ve 10 ad sınırı.** Oku: [PositiveClusters.cs:67–79, :108–123, :148–162, :254–260](../../src/Fraud.Evaluation/Clustering/PositiveClusters.cs), test [NetworkAnalysisTests.cs:129, :147, :164](../../tests/Fraud.Evaluation.Tests/NetworkAnalysisTests.cs).
+**A. Ortak sertifika kenarı ve 10 site sınırı.** Oku: `PositiveClusters.MaxCertificateSites`, `Edges` ve `SkippedText` ([PositiveClusters.cs](../../src/Fraud.Evaluation/Clustering/PositiveClusters.cs)), test `Shared_certificate_links_only_up_to_ten_known_sites` ([NetworkAnalysisTests.cs](../../tests/Fraud.Evaluation.Tests/NetworkAnalysisTests.cs)).
 
-Bir barındırma firması ilgisiz müşterilerini tek sertifikada toplayabilir. Bu sertifika "aynı operatör" demek değildir. Kural:
+Bir barındırma firması ilgisiz müşterilerini tek sertifikada toplayabilir. Bu sertifika "aynı operatör" demek değildir. Sayılan şey DNS adı değil, **ayrı site** (kayıtlı alan adı) sayısıdır. Kural:
 
-| Bilinen ad sayısı | Kenar | Sayaç |
+| Bilinen site sayısı | Kenar | Sayaç |
 |---|---|---|
 | 10 | kurulur (10 dahil) | – |
-| 11 | kurulmaz | `OverNameLimit` |
-| bilinmiyor (`null`) | kurulmaz | `UnknownNameCount` |
+| 11 | kurulmaz | `OverSiteLimit` |
+| bilinmiyor (`null`) | kurulmaz | `UnknownSiteCount` |
 
-- Sayaçlar yalnızca en az iki pozitifte görülen sertifikaları sayar (:148). Tek pozitifteki sertifika zaten kenar kuramazdı.
-- **Sayı alt sınırdır.** crt.sh yalnızca sorgulanan alan adına uyan adları verir. Örnek: Sertifikada gerçekte 100 ad var. Biz iki siteyi sorguladık, her biri için 2 ad gördük. Bizdeki sayı 4. Kural 4 ≤ 10 der ve kenarı **kurar**. Yani 11 "kesinlikle çok adlı" demektir, ama 4 "az adlı" demek değildir. Kural, hedeflediği durumun büyük bölümünü kaçırabilir.
-- Ters yönde de sınır var: Kod **DNS adı** sayıyor, site sayısı değil. Aynı kişinin tek sertifikasında `a1` … `a11` diye 11 alt alan adı varsa kenar kurulmaz. Gerçek bir bağ kaçabilir.
+- Sayaçlar yalnızca en az iki pozitifte görülen sertifikaları sayar. Tek pozitifteki sertifika zaten kenar kuramazdı.
+- **Neden DNS adı değil?** `www.ornek.example`, `mail.ornek.example` ve `*.ornek.example` üç ad ama tek sitedir. Ad sayılsaydı, tek operatörün 11 alt adlı sertifikası elenir ve gerçek bir bağ kaçardı.
+- **Tam sayı nereden geliyor?** crt.sh araması yalnızca sorguladığımız alan adına uyan adları verir. Gerçekte 100 siteli bir sertifikada biz 2 site görebiliriz. Bu yüzden `collect-shared-san` komutu ortak sertifikanın kendisini indirir ve sayıyı oradan okur ([SharedSanCollector.cs](../../src/Fraud.Collectors/CrtSh/SharedSanCollector.cs), [SanNameCounter.cs](../../src/Fraud.Collectors/CrtSh/SanNameCounter.cs)). Yalnızca sayı saklanır, adlar saklanmaz: Listede SPK kararı olmayan siteler olabilir (Kural 4).
+- **Kalan sınırlar:** 10 sayısı sağduyudan gelir. Ortak barındırmada her müşterinin alt adı ayrı site sayılır. Sayısı okunamayan sertifika kenar kurmaz, gerçek bir bağ kaçabilir.
 - Kenar kaçarsa daha az test pozitifi çıkarılır. O zaman duyarlılık satırı bir sızıntıyı görmeyebilir. Fazla kenar ise fazla çıkarmaya yol açar.
-- Açık karar: Ortak sertifikaların tam ad listesi ayrıca çekilsin mi, yoksa sınır yalnızca raporda mı yazsın? (DECISIONS, 2026-12-26 notu.)
 
 **B. Hüküm yalnızca bülten aralığından.** Oku: [EvaluationRunner.cs:240–244, :252–273, :281–299](../../src/Fraud.Evaluation/Running/EvaluationRunner.cs), test [AfterAndSensitivityTests.cs:183, :210, :227](../../tests/Fraud.Evaluation.Tests/AfterAndSensitivityTests.cs).
 
@@ -272,9 +272,17 @@ Neden 10? Gizlenen satır en az 5'tir. Yeni kalan 6 olsaydı "5 + 1" diye nerede
 
 *Bu koruma tek rapor içindir.* İki raporun farkı yine tek bir siteyi gösterebilir. Bu yüzden ağ raporu yalnızca bir kez yayımlanır (DECISIONS, 2026-12-26).
 
-**E. Yükleyicide ad sayısı.** Oku: [EvaluationDataLoader.cs:102–117](../../src/Fraud.Collectors/Evaluation/EvaluationDataLoader.cs), [Observation.cs:29–31](../../src/Fraud.Evaluation/Model/Observation.cs), test [EvaluationLoaderTests.cs:434](../../tests/Fraud.Integration.Tests/Evaluation/EvaluationLoaderTests.cs).
+**E. Yükleyicide site sayısı.** Oku: `LoadAsync` içindeki `siteCountOf` ve `KnownSiteCount` ([EvaluationDataLoader.cs](../../src/Fraud.Collectors/Evaluation/EvaluationDataLoader.cs)), test `Certificate_site_count_is_exact_or_a_bound_over_ten_or_unknown` ([EvaluationLoaderTests.cs](../../tests/Fraud.Integration.Tests/Evaluation/EvaluationLoaderTests.cs)).
 
-Ön sertifika ile son sertifika crt.sh'te iki ayrı satırdır ama aynı veriliştir. Ad sayısı bütün satırların **birleşiminden** gelir. Örnek: ön satırda {a, b, c}, son satırda {c, d}. Birleşim {a, b, c, d} = 4. Toplama 5 derdi (c iki kez), en büyük satır 3 derdi. Büyük/küçük harf farkı ayrı ad sayılmaz. Hiç ad yoksa 0 değil `null` yazılır: Adsız kayıt "0 adlı sertifika" değil, "bilmiyoruz" demektir. 0 yazılsaydı 0 ≤ 10 olur ve kenar kurulurdu. Adların kendisi gözleme girmez, yalnızca sayı girer.
+Üç durum var:
+
+1. Tam sayı okunmuş: o kullanılır.
+2. Tam sayı yok, ama bildiğimiz adlar zaten 10'dan fazla ayrı siteye ait: bu alt sınır kullanılır. Gerçek sayı daha da büyüktür, "çok siteli" kesindir.
+3. İkisi de değil: `null`, "bilinmiyor". "Az siteli" diye varsaymayız.
+
+Ön sertifika ile son sertifika crt.sh'te iki ayrı satırdır ama aynı veriliştir. Alt sınır bütün satırların **birleşiminden** gelir. Örnek: ön satırda {a, b, c} siteleri, son satırda {c, d}. Birleşim 4. Toplama 5 derdi (c iki kez), en büyük satır 3 derdi.
+
+**Bugün okunan sayı geçmişe neden sızmıyor?** Ad listesi imzalı sertifikanın içindedir ve değişmez. Sertifika verildiği gün de aynıydı. Bu yüzden `KnownAt` sertifikanınki olarak kalır.
 
 **F. Kurulum kilidi bekler, `network` durdurulmaz.** Oku: [SourceLockWait.cs:10–33, :52–87](../../src/Fraud.Collectors/Control/SourceLockWait.cs), [ControlCommandLine.cs:39–63](../../src/Fraud.Collectors/Control/ControlCommandLine.cs), test [SourceLockWaitTests.cs:17, :34, :47, :99](../../tests/Fraud.Integration.Tests/Network/SourceLockWaitTests.cs).
 
@@ -315,13 +323,13 @@ Cevaplar en altta.
 ### 4.2 Kodda ya da kararda açık noktalar (kod tarafına iletilecek)
 
 1. **"Fark büyük" için sınır yazılmamıştı.** KAPANDI. Ölçüt artık bülten aralıklarının örtüşmesi (DECISIONS 2026-11-30 ve 2026-12-25 karar 3). Bölüm 2.13 B.
-2. **Paylaşılan sertifika bağ kuruyordu.** KISMEN KAPANDI. 10'dan fazla adlı sertifika artık kenar kurmuyor. Ama ad sayısı alt sınır olduğu için kural çok adlı bir sertifikayı kaçırabilir. Tam ad listesinin çekilip çekilmeyeceği açık. Bölüm 2.13 A.
+2. **Paylaşılan sertifika bağ kuruyordu.** KAPANDI, 2026-12-26. 10'dan fazla ayrı siteli sertifika kenar kurmuyor ve sayı sertifikanın kendisinden okunuyor. Komutun gerçek veriyle çalıştırılması gerekiyor. Bölüm 2.13 A.
 3. **Her `tools` konteyneri kurulum sayılıyordu.** KAPANDI, 2026-12-25. Betik artık konteynerin komutuna bakıyor ([status.sh:102–120](../../deploy/linux/status.sh)).
 4. **"Sonra" bölümünde ASN ve port farklı haftalardan.** Metin düzeltildi, 2026-12-25: Bölüm başı ve her IP satırı bunu söylüyor ([NetworkDescription.cs:402–407](../../src/Fraud.Evaluation/Network/NetworkDescription.cs)). Kural aynı, yani 4.1'deki sınır sürüyor.
 5. **Ablasyon duyarlılığı ağsız hesaplıyordu.** KAPANDI, 2026-12-25. Ablasyonda hiç hesaplanmıyor ([Ablation.cs:69–71](../../src/Fraud.Evaluation/Running/Ablation.cs)).
-6. **10 sınırı site değil DNS adı sayıyor.** AÇIK. Bir operatörün çok sayıda alt alan adı taşıyan kendi sertifikası da "çok adlı" sayılıp elenir. Karar kaydı bu yönü yazmıyor. Bölüm 2.13 A.
-7. **G3 satırı "neden küçük" sorusunu cevaplamıyor.** AÇIK. Karar 4, grubun neden küçük kaldığının yazılmasını istiyor. Kod yalnızca "grup küçük kaldı" yazıyor ([EvaluationRunner.cs:173](../../src/Fraud.Evaluation/Running/EvaluationRunner.cs)).
-8. **Bir testteki örnek imkânsız.** AÇIK. [AfterAndSensitivityTests.cs:209](../../tests/Fraud.Evaluation.Tests/AfterAndSensitivityTests.cs) kalan 80 pozitifte 85 isabet veriyor. Test geçiyor, ama gerçek bir durumu sınamıyor. Geçerli bir örnek: bütün 88/100, çıkarılan 11/20, kalan 77/80.
+6. **10 sınırı DNS adını sayıyordu.** KAPANDI, 2026-12-26. Artık ayrı site sayılıyor. Bölüm 2.13 A.
+7. **G3 satırı "neden küçük" sorusunu cevaplamıyordu.** KAPANDI, 2026-12-26. Metin nedeni de yazıyor (`DescriptiveOnlyText`).
+8. **Bir testteki örnek imkânsızdı.** KAPANDI, 2026-12-26. Örnek artık geçerli: bütün 88/100, çıkarılan 11/20, kalan 77/80.
 
 ---
 
@@ -349,15 +357,15 @@ Cevapları görmeden, sesli ya da yazılı cevapla.
 - **S18.** Kontrol kurulumu çakışmayı neden ilk sorgudan önce arıyor? Taahhüt başarısız olunca liste dosyası neden siliniyor?
 - **S19.** G3a kaydındaki `ResponseRows` hatada neden 0 değil `null`? Başarı kuralı neden değişmedi?
 - **S20.** Kontrol kurulumu için `network` servisini durdurmak gerekiyor mu? `status.sh --check` kurulum sırasında durmuş `network`'ü neden yine de sorun saymıyor? `--ensure-network` ne işe yarıyor?
-- **S21.** (2.13 A) Üç ortak sertifikanın bilinen ad sayıları 10, 11 ve `null`. Hangisi kenar kurar? Ötekiler hangi sayaca girer?
-- **S22.** (2.13 A) Bir sertifikada bizde 3 ad görünüyor. "Bu az adlı bir sertifika" diyebilir misin? 14 ad görünseydi?
+- **S21.** (2.13 A) Üç ortak sertifikanın bilinen site sayıları 10, 11 ve `null`. Hangisi kenar kurar? Ötekiler hangi sayaca girer?
+- **S22.** (2.13 A) Bir sertifikada 14 DNS adı var, hepsi tek sitenin alt adları. Kenar kurar mı? Tam sayısı okunamamış, arama sonucunda 3 site görünen bir sertifika kurar mı?
 - **S23.** (2.13 B) Bülten aralıkları [%40, %60] ve [%35, %40]. Küme aralıkları [%46, %54] ve [%33, %41]. Hüküm ne? Neden tek hüküm var?
 - **S24.** (2.13 B) Bütün recall 14/100. 30 pozitif çıkarılıyor, bunların 10'u yakalanmış. İkinci satır, fark ve hüküm yazılır mı? Fark yazılsaydı ne bulunurdu?
 - **S25.** (2.13 C) G3'te 60 üye ve 9 alarm var. Raporda ne yazar? Oran neden raporda gizlenmek yerine hesaplayıcıda hiç üretilmiyor?
 - **S26.** (2.13 D) Taban 40. SERVFAIL 6, NXDOMAIN 8, yalnız CDN 10, CDN dışında 14. Hangi satırlar gizlenir?
 - **S27.** (2.13 D) CDN dışında 25 birim var: ASN A 12, ASN B 9, ASN C 4. Hepsi tek ağlı, taban 80. Hangi ASN'ler yazılır? Ayrıca: Pay gizliyken HHI neden yazılmıyor?
-- **S28.** (2.13 E) Ön sertifika satırında 7, son sertifika satırında 6 ad var, 2'si ortak. Ad sayısı kaç? Bu sertifika kenar kurar mı?
-- **S29.** (2.13 E) Hiç ad yoksa neden 0 değil `null`? 0 yazılsaydı küme kuralında ne olurdu?
+- **S28.** (2.13 E) Tam sayı okunamadı. Ön sertifika satırında 7, son sertifika satırında 6 ayrı site var, 2'si ortak. Site sayısı kaç? Bu sertifika kenar kurar mı?
+- **S29.** (2.13 E) Sayı bilinmiyorsa neden 0 değil `null`? 0 yazılsaydı küme kuralında ne olurdu? Sayıyı bugün okumak neden gelecek sızıntısı değil?
 - **S30.** (2.13 F) Kurulum başladığında `network` crt.sh turunda. Ne olur? Süre dolarsa ne olur? `network`'ü durdurmanın bedeli neydi?
 
 ---
@@ -400,7 +408,7 @@ Cevapları görmeden, sesli ya da yazılı cevapla.
 
 **S9.** Bootstrap tohumuna eklenen bölüm adı. "Sonra" bölümünde `"after|"`, böylece iki bölüm aynı rastgele diziyi paylaşmaz ve aralıkları birbirine bağlı olmaz. Sinyal bölümünde boş, çünkü eski tohumlar aynen kalsın. Bu bölüm eklenmeden önceki çıktılar bayt bayt aynı kalır.
 
-**S10.** Ortak sertifika (veriliş kimliği, bilinen ad sayısı en çok 10), ad gövdesi, ortak ağ (aynı IP ya da aynı /24, /48). CDN IP'si binlerce ilgisiz siteyi paylaşır. Bağ kursaydı her şey tek kümeye düşerdi. ASN'i bilinmeyen IP'nin CDN olup olmadığını bilmiyoruz, bu yüzden bağ kurmuyoruz. `|cdn` eki anahtarı ayırır: İki taraf aynı IP'yi farklı günlerin RIPEstat kaydıyla biri CDN, biri CDN dışı görürse bağ kurulmaz.
+**S10.** Ortak sertifika (veriliş kimliği, bilinen ayrı site sayısı en çok 10), ad gövdesi, ortak ağ (aynı IP ya da aynı /24, /48). CDN IP'si binlerce ilgisiz siteyi paylaşır. Bağ kursaydı her şey tek kümeye düşerdi. ASN'i bilinmeyen IP'nin CDN olup olmadığını bilmiyoruz, bu yüzden bağ kurmuyoruz. `|cdn` eki anahtarı ayırır: İki taraf aynı IP'yi farklı günlerin RIPEstat kaydıyla biri CDN, biri CDN dışı görürse bağ kurulmaz.
 
 **S11.** Soldaki etiket, `Fold` ile katlanır (punycode, Türkçe harf, küçük harf), rakamlar ve uçtaki tireler atılır. Birebir eşitlik, çünkü benzerlik puanı yeni bir eşik ister. O eşik de sonuca bakılarak ayarlanmaya açıktır. En az 5 karakter, çünkü kısa gövdeler ilgisiz pek çok adı bağlardı. Rakamdan ibaret adlar boş gövde verir ve hiçbir şeyi bağlamaz. Sayı marka listesindeki sınırla aynı.
 
@@ -422,22 +430,22 @@ Cevapları görmeden, sesli ya da yazılı cevapla.
 
 **S20.** Hayır, 2026-12-25'ten beri gerekmiyor. Kurulum crt.sh kilidini bekliyor, `network` çalışmaya devam ediyor. İstisna yalnızca eski alışkanlıkla elle durdurulmuş servis için kaldı: Komutu `control-build-*` ya da `control-g3a-trial` olan bir konteyner çalışırken durmuş `network` "bilgi:" diye yazılır. Sağlıksız ya da hiç olmayan `network` yine sorundur. `net-describe` gibi başka bir komut kurulum sayılmaz. `--ensure-network` durmuş `network`'ü kurulum çalışmıyorsa yeniden başlatır ve 15 dakikada bir çağrılır. Böylece unutulan servis haftalarca kapalı kalmaz. Kalan zayıf yan: Kurulum sürerken gerçekten çökmüş bir `network` de "bilgi:" diye görünür, kurulum bitene kadar uyarı vermez.
 
-**S21.** Yalnızca 10 adlı olan kenar kurar, sınır 10 dahil. 11 adlı `OverNameLimit`'e, `null` olan `UnknownNameCount`'a girer. Bilinmeyeni "az adlıdır" diye varsaymıyoruz.
+**S21.** Yalnızca 10 siteli olan kenar kurar, sınır 10 dahil. 11 siteli `OverSiteLimit`'e, `null` olan `UnknownSiteCount`'a girer. Bilinmeyeni "az sitelidir" diye varsaymıyoruz.
 
-**S22.** Hayır. Sayı alt sınır: crt.sh yalnızca sorguladığımız alan adına uyan adları verdi. Gerçekte 100 ad olabilir ve kenar yine kurulur. 14 görünseydi "kesinlikle 10'dan fazla adı var" diyebilirdin. Ama "ilgisiz siteleri topluyor" diyemezdin, çünkü 14 ad tek bir operatörün alt alan adları olabilir.
+**S22.** Birincisi kurar: 14 ad var ama 1 site, 1 ≤ 10. İkincisi kurmaz: 3 yalnızca alt sınır. Arama, sorguladığımız alan adına uyan adları verdi, gerçekte 100 site olabilir. Sayı "bilinmiyor" sayılır.
 
 **S23.** Bülten aralıkları %40'ta değiyor. Değmek örtüşme sayılır: "grup sızıntısı bu ölçütle görülmedi". Küme aralıkları ayrık, ama hükme girmez. Tek hüküm var, çünkü iki hüküm yazılsaydı sonuca göre biri seçilebilirdi. Bülten aralığı sonuç görülmeden birincil seçildi.
 
 **S24.** Kalan 4/70. İsabet 4 < 5, yani küçük hücre. Çıkarılanların hücresi 10/30 küçük değil, ama ikinci satır, fark ve hüküm yine yazılmaz. Fark yazılsaydı: %14 − %5,71 = 8,29 yüzde puanı. Okuyan %14'ten çıkarıp %5,71'i, 70 ile çarpıp 4'ü bulurdu.
 
-**S25.** "üye=60, alarm=9; oran hesaplanmaz, çünkü grup küçük kaldı (karar 2026-12-25)". 60 üye olsa da oran yok, çünkü kural gruba bağlı. Hesaplayıcı üretseydi, raporun dışındaki bir çıktı (ablasyon, precision) oranı yanlışlıkla basabilirdi. Olmayan bir sayı sızmaz.
+**S25.** "üye=60, alarm=9; oran hesaplanmaz, çünkü grup küçük kaldı…" ve yanında nedeni. 60 üye olsa da oran yok, çünkü kural gruba bağlı. Hesaplayıcı üretseydi, raporun dışındaki bir çıktı (ablasyon, precision) oranı yanlışlıkla basabilirdi. Olmayan bir sayı sızmaz.
 
 **S26.** Toplam 38, kalan 2 < 5. Önce SERVFAIL gizlenir: kalan 8. 8 < 10, NXDOMAIN de gizlenir: kalan 16. Durulur. İki CDN satırı yazılır.
 
 **S27.** C tabanda 4 < 5, yazılmaz. A ve B tek tek uygun. İkisi yazılsa üst satırda 25 − 21 = 4 birim kalır, 4 < 5. En küçüğü (B) çıkar, yalnızca A yazılır, kalan 13. HHI, birim ve ağ sayısıyla birlikte dağılımı çoğu kez geri verir. Gizlediğimiz payı arka kapıdan açmış olurduk.
 
-**S28.** 7 + 6 − 2 = 11. 11 > 10, kenar kurmaz. Tek satıra baksaydık 7 görüp kenar kurardık.
+**S28.** 7 + 6 − 2 = 11. Bu bir alt sınır, ama 10'u aştığı için "çok siteli" kesindir ve kenar kurmaz. Ortak olan 4 olsaydı 9 çıkardı: o zaman sayı bilinmiyor olur, yine kenar kurmaz ama öteki sayaca girer.
 
-**S29.** Ad yoksa sayıyı bilmiyoruz. 0 ölçülmüş bir değer gibi görünürdü. 0 ≤ 10 olduğu için kenar kurulurdu. `null` ise "bilinmiyor" sayacına girer ve kenar kurmaz.
+**S29.** 0 ölçülmüş bir değer gibi görünürdü ve 0 ≤ 10 olduğu için kenar kurulurdu. `null` ise "bilinmiyor" sayacına girer ve kenar kurmaz. Sızıntı değil, çünkü ad listesi imzalı sertifikanın değişmez parçasıdır: Sertifika verildiği gün de aynı sayı okunurdu.
 
 **S30.** Kurulum bekler: dakikada bir dener, 15 dakikada bir satır yazar. Tur bitince kilidi alıp başlar. Varsayılan 6 saat dolarsa hiç sorgu atmadan 75 koduyla çıkar. Durdurmanın bedeli: Servis yeniden başlatılmadı ve 3,5 hafta DNS ölçülmedi. DNS'in geçmişi yok, o haftalar geri alınamaz.

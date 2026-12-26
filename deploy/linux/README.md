@@ -156,7 +156,7 @@ docker compose --profile tools run --rm tools control-g3a-trial
 ```
 
 **Ortak sertifikaların tam ad sayısı** (`net-describe` ve `eval-run`'dan önce, bir kez). En az iki pozitifte ortak olan
-sertifikaları crt.sh'ten kimlik numarasıyla indirir ve yalnızca iki **sayı** yazar (DNS adı ve kayıtlı alan adı; küme kuralı ilkini kullanır); adlar saklanmaz. Yeni sütunlar için
+sertifikaları crt.sh'ten kimlik numarasıyla indirir ve yalnızca iki **sayı** yazar (DNS adı ve kayıtlı alan adı; küme kuralı ikincisini kullanır); adlar saklanmaz. Yeni sütunlar için
 önce `./install.sh` (yeni imaj ve `migrate`) çalışmış olmalı. crt.sh kilidini öteki komutlar gibi bekler (`--lock-wait-minutes`), sertifika başına en az
 15 saniye sürer. Çıkış kodu 2 ise bazı sayılar alınamamıştır: yeniden çalıştırın, yalnızca eksikler denenir. Sayısı
 alınamayan sertifika "bilinmiyor" sayılır ve küme kenarı kurmaz.

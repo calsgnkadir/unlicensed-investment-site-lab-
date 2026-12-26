@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Fraud.Collectors.CrtSh;
 using Fraud.Domain.DomainNames;
 using Fraud.Domain.OfficialActions;
 using Fraud.Evaluation.Model;
@@ -87,7 +88,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
 
         var certificates = await db.CertificateDomains
             .Where(cd => domainIds.Contains(cd.DomainId))
-            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names, cd.Certificate.SanNameCount })
+            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names, cd.Certificate.SanRegistrableDomainCount })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var archives = await db.ArchiveSnapshots
             .Where(a => domainIds.Contains(a.DomainId))
@@ -102,20 +103,22 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         // Value = verilişin kimliği (DECISIONS 2026-11-21): (yayıncı, seri numarası) çifti. Ön sertifika ile son sertifika crt.sh'te
         // iki ayrı kayıttır ama aynı verilişi anlatır; aynı seri ve yayıncıyı taşırlar, patlama sinyali onları bir kez sayar. Aynı
         // sertifika birden çok domains satırına bağlıysa da tek sayılır. Değer özettir: yayıncı metni gözleme girmez.
-        // Ad sayısı (DECISIONS 2026-12-25 karar 2 ve 2026-12-26): KnownNameCount'a bakın. Adların kendisi gözleme girmez.
+        // Ayrı site sayısı (DECISIONS 2026-12-25 karar 2 ve 2026-12-26): KnownSiteCount'a bakın. Adların kendisi gözleme girmez.
         // Gelecek sızıntısı yok: Tam sayıyı bugün okuyoruz ama SAN listesi imzalı sertifikanın değişmez parçasıdır; sertifika
         // verildiği gün de aynıydı. Bu yüzden KnownAt sertifikanınki olarak kalır, san_checked_at burada kullanılmaz.
-        var nameCountOf = certificates
+        var siteCountOf = certificates
             .GroupBy(c => IssuanceId(c.IssuerName, c.SerialNumber), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => KnownNameCount(
-                g.Max(c => c.SanNameCount),
-                g.SelectMany(c => c.Names).Distinct(StringComparer.OrdinalIgnoreCase).Count()), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => KnownSiteCount(
+                g.Max(c => c.SanRegistrableDomainCount),
+                // Çözülemeyen ad atlanır: sayı yine alt sınırdır.
+                g.SelectMany(c => c.Names).Select(n => SanNameCounter.RegistrableDomainOf(n, normalizer)).OfType<string>()
+                    .Distinct(StringComparer.Ordinal).Count()), StringComparer.Ordinal);
         observations.AddRange(certificates.Select(c =>
         {
             var issuance = IssuanceId(c.IssuerName, c.SerialNumber);
             return new Observation(
                 IdOf(nameOfDomainId[c.DomainId]), ObservationKinds.Certificate, KnownAtPolicy.Certificate(c.NotBefore, c.ObservedAt, prospective),
-                c.ObservedAt, issuance, nameCountOf[issuance]);
+                c.ObservedAt, issuance, siteCountOf[issuance]);
         }));
         observations.AddRange(archives.Select(a => new Observation(
             IdOf(nameOfDomainId[a.DomainId]), ObservationKinds.Archive,
@@ -182,18 +185,18 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
     }
 
     /// <summary>
-    /// Küme kuralına verilecek ad sayısı. Üç durum:
+    /// Küme kuralına verilecek ayrı site (kayıtlı alan adı) sayısı. Üç durum:
     /// <list type="number">
     /// <item>Tam sayı var (collect-shared-san): o kullanılır.</item>
-    /// <item>Yok ama alt sınır 10'u aşıyor: alt sınır verilir. Gerçek sayı daha da büyüktür, yani "çok adlı" kesindir.</item>
-    /// <item>Yok ve alt sınır 10 ya da altı: <c>null</c>, bilinmiyor. "Az adlı" diye varsaymayız.</item>
+    /// <item>Yok ama alt sınır 10'u aşıyor: alt sınır verilir. Gerçek sayı daha da büyüktür, yani "çok siteli" kesindir.</item>
+    /// <item>Yok ve alt sınır 10 ya da altı: <c>null</c>, bilinmiyor. "Az siteli" diye varsaymayız.</item>
     /// </list>
     /// </summary>
     /// <param name="exact">Sertifikanın kendisinden okunan sayı.</param>
-    /// <param name="lowerBound">crt.sh aramasının döndürdüğü adların, verilişin bütün satırları (ön ve son sertifika) üzerindeki
-    /// birleşimi. Arama yalnızca sorgulanan alan adına uyan adları verir; bu yüzden alt sınırdır.</param>
-    public static int? KnownNameCount(int? exact, int lowerBound) =>
-        exact ?? (lowerBound > Fraud.Evaluation.Clustering.PositiveClusters.MaxCertificateNames ? lowerBound : null);
+    /// <param name="lowerBound">crt.sh aramasının döndürdüğü adlardaki ayrı siteler, verilişin bütün satırlarının (ön ve son sertifika)
+    /// birleşiminde. Arama yalnızca sorgulanan alan adına uyan adları verir; bu yüzden alt sınırdır.</param>
+    public static int? KnownSiteCount(int? exact, int lowerBound) =>
+        exact ?? (lowerBound > Fraud.Evaluation.Clustering.PositiveClusters.MaxCertificateSites ? lowerBound : null);
 
     /// <summary>
     /// Ad gözlemi (Hafta 7): Ad sinyalleri (baseline, marka, numaralı ad) adı yalnızca buradan görür. Zaman taşımaz:
