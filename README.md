@@ -76,7 +76,7 @@ All numbers are aggregate. No domain names or IPs are published. The label is "o
 
 **Phase 0 (feasibility, 2026-11-13).** Source: `docs/phase0/ASAMA0_SONUC.md`.
 
-- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**. Bulletin 2026/5 was missed because of its file name and is not in these numbers (noted 2026-12-25; whether to add it is not yet decided).
+- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**. Bulletin 2026/5 was missed because of its file name and is not in these numbers (noted 2026-12-25). It was reviewed and added on 2026-12-26: the dataset now has 186 records from 22 bulletins and 182 distinct domains. The numbers below still describe the original 171.
 - Certificate before the decision date: **171 / 171**. Median gap between first certificate and decision: **148 days** (quartiles 36 and 380; range 2 to 5961 days).
 - Limits: this is a weak gate, not evidence of detection. Phase 0 had no control group, so the false alarm rate is not measured; controls will also have certificates nearly 100% of the time. About 26% of domains (44 / 171) have a first certificate older than a year, so "first certificate" often does not mean "site launch". 171 domains from one country, one agency and one year is a small sample.
 

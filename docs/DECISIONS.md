@@ -343,3 +343,12 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 **Neden:** W48, W49 ve W50'de G3 için 600'er crt.sh sorgusu yapıldı ve hiç ad seçilemedi. G3'ten oran hesaplanmayacağı zaten kararlaştırılmıştı (2026-12-25, karar 4). Her deneme yaklaşık 5,5 saat ve 600 istek harcıyordu. crt.sh'in dakikada 5 istek sınırı olduğu için süre hızlandırılamaz.
 
 **Bedeli:** Zor negatifler (finans kelimeli yeni ve normal siteler) için ölçüm yok. Sistemin en çok yanılabileceği grup budur ve raporda açık bir sınır olarak yazılır. W51'in yarıda kesilen G3 denemesi tekrarlanmaz.
+
+## 2026-12-26: 2026/5 bülteni eklendi
+
+**Karar (Kadircan, sinyal sonucu görülmeden):** Aşama 0'da dosya adı yüzünden kaçan 2026/5 bülteni (karar tarihi 2026-01-29, ayar dönemi) veri setine eklendi. Toplayıcı bültende 12 engel satırı buldu. Kadircan satırlara baktı, 11'ini onayladı, 1'ini reddetti.
+
+- **Reddedilen satır:** Bülten, müşterilerine alt alan adı veren ortak bir servis gibi görünen bir adresin tek bir alt adını listeliyor. Kayıtlı alan adını eklemek, servisin bütün müşterilerini etiketlemek olurdu. "Ortak servis" değerlendirmesi adın yapısına dayanır, servisin kendisinden doğrulanmadı.
+- **Bölüm dışı 5 adres** suç duyurusu bölümünde geçiyor, erişim engeli listesinde değil. Yüklenmedi.
+- **Yeni toplam:** 186 kayıt, 182 farklı alan adı, 22 bülten (önce 175, 171, 21).
+- **Aşama 0 sayıları henüz yeniden hesaplanmadı.** Yeni alan adlarının sertifika ve arşiv kayıtları toplanınca tarihli bir notla hesaplanacak. O zamana kadar README ve `ASAMA0_SONUC.md` 171 alan adını anlatır.
