@@ -351,4 +351,4 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 - **Reddedilen satır:** Bülten, müşterilerine alt alan adı veren ortak bir servis gibi görünen bir adresin tek bir alt adını listeliyor. Kayıtlı alan adını eklemek, servisin bütün müşterilerini etiketlemek olurdu. "Ortak servis" değerlendirmesi adın yapısına dayanır, servisin kendisinden doğrulanmadı.
 - **Bölüm dışı 5 adres** suç duyurusu bölümünde geçiyor, erişim engeli listesinde değil. Yüklenmedi.
 - **Yeni toplam:** 186 kayıt, 182 farklı alan adı, 22 bülten (önce 175, 171, 21).
-- **Aşama 0 sayıları henüz yeniden hesaplanmadı.** Yeni alan adlarının sertifika ve arşiv kayıtları toplanınca tarihli bir notla hesaplanacak. O zamana kadar README ve `ASAMA0_SONUC.md` 171 alan adını anlatır.
+- **Aşama 0 sayıları 2026-12-27'de yeniden hesaplandı** ([ASAMA0_SONUC.md](phase0/ASAMA0_SONUC.md), "Güncelleme"). Sonuç değişmedi.

@@ -6,6 +6,31 @@ Tarih: 2026-11-13. Kaynak: Yerel veritabanı, `scripts/phase0/phase0_summary.py`
 
 Bu sonuçlar bir sinyalin işe yaradığını göstermez. Henüz kontrol grubu yok, bu yüzden yanlış alarm oranı ölçülmedi. Buradaki sayılar yalnızca şu soruya cevap verir: "Engellenen sitelerin karardan önce iz bırakıp bırakmadığına bakılabilir mi?"
 
+## Güncelleme: 2026-12-27, 2026/5 bülteni eklendikten sonra
+
+Aşama 0'da dosya adı yüzünden kaçan 2026/5 bülteni 2026-12-26'da elle incelenip eklendi (11 alan adı). Aynı betik (`phase0_summary.py`) Ubuntu'daki veritabanında yeniden çalıştırıldı. Belgenin geri kalanı 2026-11-13'teki 171 alan adını anlatır ve değiştirilmedi.
+
+| Ölçü | 2026-11-13 | 2026-12-27 |
+|---|---|---|
+| Bülten / kayıt / alan adı | 21 / 175 / 171 | 22 / 186 / 182 |
+| crt.sh cevabı bilinen | 171 / 171 | 181 / 182 |
+| Karardan önce en az bir sertifika | 171 / 171 | 181 / 181 |
+| İlk sertifika ile karar arası, ortanca | 148 gün | 140 gün |
+| Çeyrekler | 36 ve 380 gün | 28 ve 346 gün |
+| En az / en çok | 2 / 5961 gün | 2 / 5961 gün |
+| Bülten ortancalarının ortancası | 110 gün | 108 gün |
+| 28 gün veya daha az | 40 (%23) | 45 (%25) |
+| 365 gün veya daha az | 127 (%74) | 137 (%76) |
+| Arşivde herhangi bir kayıt | 108 / 171 (%63) | 112 / 182 (%62) |
+| Karardan önce 200 yanıtlı arşiv kaydı | 82 / 171 (%48) | 84 / 182 (%46) |
+| Aynısı, ilk sertifikası 1 yıldan yeni olanlarda | 39 / 127 (%31) | 40 / 137 (%29) |
+
+2026/5 satırı: 11 alan adı, ortanca 51 gün, 10'u 1 yıldan yeni.
+
+- **Sonuç değişmedi.** Sertifika kapısı hâlâ zayıf bir kapıdır, arşiv içeriği hâlâ ana sinyal olamaz.
+- **Bir alan adı bilinmiyor.** 2026/49'daki bir alan adı için Ubuntu'dan yapılan 8 crt.sh denemesinin hepsi hata verdi. Kasım ölçümünde cevap alınmıştı, ama o kayıt eski veritabanında. Yukarıdaki süre satırlarında bu alan adı yok. "Sertifikası yok" sayılmaz.
+- İki sütunun farkı yalnızca yeni 11 alan adından gelmez. Kaynaklar farklı günlerde sorgulandı ve eski alan adlarının kayıtları da yenilendi.
+
 ## Veri
 
 - 2026 SPK bültenleri: 78 bülten tarandı, 21 bültenden 175 kayıt çıktı. Bu kayıtlarda 171 farklı alan adı var. Yöntem için [DECISIONS.md](../DECISIONS.md) dosyasına bak.
