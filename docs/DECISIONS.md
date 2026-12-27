@@ -352,3 +352,12 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 - **Bölüm dışı 5 adres** suç duyurusu bölümünde geçiyor, erişim engeli listesinde değil. Yüklenmedi.
 - **Yeni toplam:** 186 kayıt, 182 farklı alan adı, 22 bülten (önce 175, 171, 21).
 - **Aşama 0 sayıları 2026-12-27'de yeniden hesaplandı** ([ASAMA0_SONUC.md](phase0/ASAMA0_SONUC.md), "Güncelleme"). Sonuç değişmedi.
+
+## 2026-12-27: Bir alan adının sertifika kaydı eski veritabanından taşındı
+
+**Karar (Kadircan, sinyal sonucu görülmeden):** 2026/49'daki bir alan adı (test dönemi) için Ubuntu'dan yapılan 8 crt.sh denemesi başarısız oldu (404, 502 ve zaman aşımı). Aşama 0'da, 2026-11-12'de alınan cevap Windows'taki eski veritabanında duruyordu. Bu kayıt Ubuntu'ya kopyalandı.
+
+- **Taşınan:** 3.730 sertifika, alan adı bağları ve bir toplama günlüğü satırı. 14 sertifika Ubuntu'da zaten vardı, onlara yalnızca bağ eklendi.
+- **İz:** Toplama tarihi ve ölçüm yeri (`lab-local`) özgün hâliyle duruyor. Kayıt bugün toplanmış gibi görünmez.
+- **Neden:** Kayıt olmadan bu alan adı, veri aslında elimizdeyken "bilinmiyor" sayılacaktı.
+- **Sınır:** Kopyalama elle yazılmış bir SQL işlemiyle, bir kez yapıldı. Kayıt sayısı işlem içinde denetlendi.

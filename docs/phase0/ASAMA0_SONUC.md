@@ -13,14 +13,14 @@ Aşama 0'da dosya adı yüzünden kaçan 2026/5 bülteni 2026-12-26'da elle ince
 | Ölçü | 2026-11-13 | 2026-12-27 |
 |---|---|---|
 | Bülten / kayıt / alan adı | 21 / 175 / 171 | 22 / 186 / 182 |
-| crt.sh cevabı bilinen | 171 / 171 | 181 / 182 |
-| Karardan önce en az bir sertifika | 171 / 171 | 181 / 181 |
-| İlk sertifika ile karar arası, ortanca | 148 gün | 140 gün |
-| Çeyrekler | 36 ve 380 gün | 28 ve 346 gün |
+| crt.sh cevabı bilinen | 171 / 171 | 182 / 182 |
+| Karardan önce en az bir sertifika | 171 / 171 | 182 / 182 |
+| İlk sertifika ile karar arası, ortanca | 148 gün | 143 gün |
+| Çeyrekler | 36 ve 380 gün | 28 ve 355 gün |
 | En az / en çok | 2 / 5961 gün | 2 / 5961 gün |
 | Bülten ortancalarının ortancası | 110 gün | 108 gün |
 | 28 gün veya daha az | 40 (%23) | 45 (%25) |
-| 365 gün veya daha az | 127 (%74) | 137 (%76) |
+| 365 gün veya daha az | 127 (%74) | 137 (%75) |
 | Arşivde herhangi bir kayıt | 108 / 171 (%63) | 112 / 182 (%62) |
 | Karardan önce 200 yanıtlı arşiv kaydı | 82 / 171 (%48) | 84 / 182 (%46) |
 | Aynısı, ilk sertifikası 1 yıldan yeni olanlarda | 39 / 127 (%31) | 40 / 137 (%29) |
@@ -28,7 +28,7 @@ Aşama 0'da dosya adı yüzünden kaçan 2026/5 bülteni 2026-12-26'da elle ince
 2026/5 satırı: 11 alan adı, ortanca 51 gün, 10'u 1 yıldan yeni.
 
 - **Sonuç değişmedi.** Sertifika kapısı hâlâ zayıf bir kapıdır, arşiv içeriği hâlâ ana sinyal olamaz.
-- **Bir alan adı bilinmiyor.** 2026/49'daki bir alan adı için Ubuntu'dan yapılan 8 crt.sh denemesinin hepsi hata verdi. Kasım ölçümünde cevap alınmıştı, ama o kayıt eski veritabanında. Yukarıdaki süre satırlarında bu alan adı yok. "Sertifikası yok" sayılmaz.
+- **Bir alan adının sertifika kaydı eski veritabanından taşındı.** 2026/49'daki bir alan adı için Ubuntu'dan yapılan 8 crt.sh denemesinin hepsi hata verdi. 2026-11-12'de alınan cevap (3.730 sertifika) özgün toplama tarihiyle ve ölçüm yeriyle kopyalandı. Bu alan adının kaydı 12 Kasım'dan sonrasını göstermez. Karar: [DECISIONS.md](../DECISIONS.md), 2026-12-27.
 - İki sütunun farkı yalnızca yeni 11 alan adından gelmez. Kaynaklar farklı günlerde sorgulandı ve eski alan adlarının kayıtları da yenilendi.
 
 ## Veri
