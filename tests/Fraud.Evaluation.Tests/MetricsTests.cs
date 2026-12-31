@@ -123,6 +123,9 @@ public sealed class MetricsTests
     public void Report_and_ablation_print_no_g3_rate()
     {
         var (subjects, observations) = Synthetic.Build(tuningPositives: 300, testPositives: 300, controls: 3000);
+        // G4b hep ayardadır (7.3 madde 4); test tabakasında G4 satırı görünsün diye G4a birimleri eklenir.
+        subjects.AddRange(Enumerable.Range(0, 300).Select(i => new Subject(
+            "a" + i, SubjectGroup.ControlRandom, Subgroup.None, null, null, "a" + i, firstCertificateAt: Synthetic.Year.AddDays(-i))));
         var config = new EvaluationConfig { TargetFalseAlarmRate = 0.10, BootstrapIterations = 100 };
         ISignal[] parts = [new Signals.RandomSignal("a"), new Signals.RandomSignal("b")];
 

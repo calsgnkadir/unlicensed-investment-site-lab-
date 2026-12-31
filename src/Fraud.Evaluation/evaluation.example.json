@@ -1,37 +1,43 @@
 {
-  // Örnek yapılandırma. Değerler EvaluationConfig varsayılanlarıyla aynıdır. Onay bekleyenler işaretli.
+  // Örnek yapılandırma. Değerler onaylıdır (DECISIONS 2026-11-16, 11-21 ve 12-31).
   "seed": "eval-2026-11-15",
   "tuningBulletins": { "from": "2026/1", "to": "2026/18" },
   "historicalBulletins": { "from": "2026/20", "to": "2026/77" },
+  // Dondurma tarihi F ve veri kesimi. Kesim F'den önce olmalı. İkisini de eval-threshold ve kilitli test ister.
   "freezeDate": null,
+  "dataCutoff": null,
+  // eval-threshold'un bastığı dört değer: threshold, rulesSha256, tuningInputsSha256, otherInputsSha256.
+  "frozen": null,
   "lockedWindowDays": 28,
   "controlTuningShare": 0.70,
-  // Onay bekliyor: kontrol referansı = ilk sertifika + ayar pozitiflerinden çekilen gecikme.
+  // Kontrol referansı = ilk sertifika + ayar pozitiflerinden çekilen gecikme.
   "controlReference": "MatchedLag",
   // Eşik ayar kontrollerinde %1 yanlış alarm. Eşik YALNIZCA G4'ten seçilir (DECISIONS 2026-11-21); başka grup reddedilir.
   "targetFalseAlarmRate": 0.01,
   "calibrationGroups": [ "ControlRandom" ],
-  // Onay bekliyor.
   "bootstrapIterations": 2000,
-  // VARSAYIM, ölçülmedi.
+  // VARSAYIM, ölçülmedi. Dondurmadan önce bir kez ölçülmesi denenir (DECISIONS 2026-12-31).
   "baseRate": 0.001,
   "dailyNewDomains": null,
   "minCountForRates": 10,
-  // Onay bekliyor: Wayback dizine girme payı.
+  // Wayback dizine girme payı.
   "archiveKnownDelayDays": 7,
   // Bir grubun "veri var mı" oranı pozitiflerden bu kadar farklıysa rapor uyarır.
   "coverageWarningGap": 0.20,
   // Sinyal (Hafta 7). name: random | baseline | brand | new-cert-lexicon | cert-burst | numbered | sum.
+  // Kilitli testin onaylı sinyali "sum"dır (DECISIONS 2026-12-31): aşağıdaki dört parça.
   // "sum" parçaların ağırlıksız toplamıdır. ablation yalnızca Historical kipte çalışır.
   // brand için önce: signals-brands (data/private/signals/brands.txt). Sayılar sabit varsayılan, sonuca göre seçilmedi.
   "signal": {
-    "name": "random",
+    "name": "sum",
     "seed": "random-2026-11-15",
     "parts": [ "baseline", "brand", "new-cert-lexicon", "cert-burst" ],
     "ablation": false,
     "newCertificateDays": 28,
     "burstWindowDays": 30,
-    "burstMinCertificates": 5
+    "burstMinCertificates": 5,
+    // signals-brands basar. eval-threshold ve kilitli test ister.
+    "domesticBrandsSha256": null
   }
   // Kilit dosyasının yolu yapılandırmada YOKTUR: kodda sabit, depo köküne bağlı (E1).
 }

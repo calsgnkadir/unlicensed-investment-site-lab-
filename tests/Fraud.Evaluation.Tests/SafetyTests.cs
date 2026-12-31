@@ -148,7 +148,12 @@ public sealed class SafetyTests
             var (subjects, observations) = Synthetic.Build(30, 0, 200);
             var config = new EvaluationConfig { FreezeDate = Synthetic.Year.AddMonths(10), BootstrapIterations = 100 };
 
-            var text = EvaluationRunner.Run(config, EvaluationMode.Locked, subjects, observations, new Signals.RandomSignal("r"), ticket, Synthetic.Now).ToText();
+            var cutoff = Synthetic.Year.AddMonths(10).AddDays(-1);
+            var calibration = ThresholdCalibration.Compute(config, subjects, observations, new Signals.RandomSignal("r"), cutoff);
+            Synthetic.Freeze(config, cutoff, calibration.Threshold);
+
+            var text = EvaluationRunner.Run(config, EvaluationMode.Locked, subjects, observations, new Signals.RandomSignal("r"), ticket, Synthetic.Now,
+                calibration: calibration).ToText();
 
             Assert.StartsWith("*** YENİDEN ÇALIŞTIRMA", text, StringComparison.Ordinal);
         }

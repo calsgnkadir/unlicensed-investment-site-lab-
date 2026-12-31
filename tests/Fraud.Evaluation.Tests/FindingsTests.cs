@@ -114,7 +114,9 @@ public sealed class FindingsTests
     {
         // Mentör maddesi 5: ValidateFor kilitten önce çağrılır ve F eksikse durur.
         Assert.Throws<InvalidOperationException>(() => new EvaluationConfig().ValidateFor(EvaluationMode.Locked));
-        new EvaluationConfig { FreezeDate = Tr0 }.ValidateFor(EvaluationMode.Locked);
+        // F var ama dondurulmuş eşik ve özetler yok: yine durur.
+        Assert.Throws<InvalidOperationException>(() => new EvaluationConfig { FreezeDate = Tr0 }.ValidateFor(EvaluationMode.Locked));
+        Synthetic.Freeze(new EvaluationConfig { FreezeDate = Tr0 }, Tr0.AddDays(-1), threshold: 1).ValidateFor(EvaluationMode.Locked);
     }
 
     // ---- Mentör 2, 3, 7, 8: bölme ve referans ----

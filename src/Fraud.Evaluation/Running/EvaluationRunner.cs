@@ -370,14 +370,16 @@ public static class EvaluationRunner
     /// <summary>Geçmiş ve kilitli test. İleriye dönük test için <see cref="RunProspective"/>.</summary>
     /// <param name="now">Kontrol referansının üst sınırı. Boşsa sistem saati. Tekrar edilebilir çalıştırma için verilmeli.</param>
     /// <param name="fixedThreshold">Yalnızca ablasyon: eşik seçilmez, bu değer kullanılır ("TOPLAM'ın eşiği sabit"). Yalnızca
-    /// geçmiş veri testinde kabul edilir; kilitli testte eşik her zaman kuralla seçilir.</param>
+    /// geçmiş veri testinde kabul edilir.</param>
+    /// <param name="calibration">Veri kesimindeki veriden hesaplanmış eşik. Kilitli testte ZORUNLU ve yapılandırmadaki dondurulmuş
+    /// değerle birebir aynı olmalı. Boşsa eşik verilen birimlerden hesaplanır (dondurmadan önceki geçmiş veri testi).</param>
     /// <param name="withSensitivity">Duyarlılık satırı hesaplansın mı. Yalnızca ablasyon <c>false</c> verir: Ablasyon tablosu bu
     /// satırı basmaz ve ağ verisi almaz; hesaplansaydı ana rapordakinden farklı (ağ kenarsız) ve kullanılmayan bir sayı üretirdi
     /// (DECISIONS 2026-12-25 madde 4b). Kilitli testte her zaman hesaplanır.</param>
     public static EvaluationReport Run(
         EvaluationConfig config, EvaluationMode mode, IReadOnlyList<Subject> subjects, IReadOnlyList<Observation> observations,
         ISignal signal, LockedRunTicket? lockTicket = null, DateTimeOffset? now = null, double? fixedThreshold = null,
-        Func<Subject, NetworkProfile>? networkProfileOf = null, bool withSensitivity = true)
+        Func<Subject, NetworkProfile>? networkProfileOf = null, bool withSensitivity = true, ThresholdCalibration? calibration = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(subjects);
@@ -404,6 +406,12 @@ public static class EvaluationRunner
         }
 
         config.ValidateFor(mode);
+        if (mode == EvaluationMode.Locked && calibration?.Threshold != config.Frozen!.Threshold)
+        {
+            // Komut bunu kilitten ÖNCE de denetler; buradaki ikinci denetim, komutu atlayan bir çağrı içindir.
+            throw new InvalidOperationException("Kilitli test yalnızca dondurulmuş eşikle çalışır.");
+        }
+
         var at = now ?? DateTimeOffset.UtcNow;
 
         // 1) Kontrollerin referans zamanı (yalnızca ayar pozitiflerinden çekilen gecikmeyle, "şimdi"yi aşmadan).
@@ -416,26 +424,19 @@ public static class EvaluationRunner
             .ToDictionary(g => g.Key, g => (IReadOnlyList<Observation>)[.. g], StringComparer.Ordinal);
         IReadOnlyList<Observation> ObservationsOf(Subject s) => byId.GetValueOrDefault(s.Id) ?? [];
 
-        // 3) Eşik: yalnızca ayar bölmesindeki, pozitife bağlı olmayan G4 kontrolleri (DECISIONS 2026-11-21). G4 alan adındaki
-        // kelimeye bakılmadan seçilir; G1, G2, G3 ve Çerçeve K eşiğe girmez, ayrı raporlanır (G3 oransız, yalnızca ham sayı).
-        // Çerçeve K koşulu ayrıca yazılır (DECISIONS 2026-11-24): Bugün G4b yalnızca N'den kurulur, ama ileride K taşıyan bir
-        // G4 birimi gelirse yalnızca gruba bakan süzgeç onu sessizce eşiğe alırdı. K kelime filtresinden geçtiği için eşiği yukarı iter.
-        var calibration = all
-            .Where(s => split.PartOf(s.Id) == SplitPart.Tuning && !s.IsPositive && !s.LinkedToPositive
-                        && s.Group == SubjectGroup.ControlRandom && s.Subgroup != Subgroup.FrameTermConditioned)
-            .ToList();
-        var calibrationScores = calibration.Select(s => Predictor.Predict(signal, s, ObservationsOf(s), threshold: null).Score).ToList();
-        var threshold = fixedThreshold ?? ThresholdSelector.Select(calibrationScores, config.TargetFalseAlarmRate);
+        // 3) Eşik: yalnızca ayar bölmesindeki G4 kontrollerinden (ThresholdCalibration; eval-threshold ile aynı kod).
+        calibration ??= ThresholdCalibration.Compute(config, subjects, observations, signal, at);
+        var threshold = fixedThreshold ?? calibration.Threshold;
 
         // 4) Test kümesi ve tahminler (eşik artık sabit).
         var testPart = mode == EvaluationMode.Locked ? SplitPart.Locked : SplitPart.Historical;
         var test = all.Where(s => split.PartOf(s.Id) == testPart).ToList();
         var predictions = test.ToDictionary(s => s.Id, s => Predictor.Predict(signal, s, ObservationsOf(s), threshold), StringComparer.Ordinal);
 
-        return Report(config, mode, signal.Name, threshold, calibration.Count, assignment, split, test, observations, predictions, lockTicket, at)
+        return Report(config, mode, signal.Name, threshold, calibration.ControlCount, assignment, split, test, observations, predictions, lockTicket, at)
             with
             {
-                CalibrationComposition = CompositionOf(calibration),
+                CalibrationComposition = calibration.Composition,
                 Sensitivity = withSensitivity ? SensitivityOf(config, all, split, test, observations, predictions, networkProfileOf) : null,
             };
     }
@@ -464,17 +465,6 @@ public static class EvaluationRunner
             config.Seed + "|sensitivity"));
         return new ClusterSensitivity(excluded, recallWithout, networkProfileOf is not null, skipped);
     }
-
-    /// <summary>
-    /// Eşik kümesinin kaynak grubuna göre dökümü (DECISIONS 2026-11-24). Ölçüm modelinde G4a ile G4b aynı gruptur
-    /// (<see cref="SubjectGroup.ControlRandom"/>); onları çerçeve ayırır: G4a çerçevesizdir (Tranco), G4b Çerçeve N'dir.
-    /// Okuyan, "n=" sayısının hangi kaynaktan geldiğini görmezse eşiğin hangi kontrollere dayandığını bilemez.
-    /// </summary>
-    private static IReadOnlyList<(string Source, int Count)> CompositionOf(List<Subject> calibration) =>
-    [
-        ("G4a", calibration.Count(s => s.Subgroup == Subgroup.None)),
-        ("G4b", calibration.Count(s => s.Subgroup == Subgroup.FrameNeutral)),
-    ];
 
     /// <summary>
     /// İleriye dönük test (mentör maddesi 1). Alarm kümesi YENİDEN HESAPLANMAZ: Taahhüt dosyasında açılmış kayıtlardan

@@ -91,8 +91,7 @@ public sealed class SignalConfig
             || parts.Distinct(StringComparer.Ordinal).Count() != parts.Count;
         var needsParts = Name == "sum" || Ablation;
         var badNumbers = NewCertificateDays is < 1 or > 365 || BurstWindowDays is < 1 or > 365 || BurstMinCertificates is < 2 or > 1000;
-        var badSha = DomesticBrandsSha256 is not null
-            && (DomesticBrandsSha256.Length != 64 || !DomesticBrandsSha256.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f'));
+        var badSha = DomesticBrandsSha256 is not null && !EvaluationConfig.IsSha256(DomesticBrandsSha256);
         if (badName || badParts || (needsParts && parts.Count == 0) || badNumbers || badSha || string.IsNullOrWhiteSpace(Seed))
         {
             throw new InvalidOperationException("Sinyal yapılandırması geçersiz.");
@@ -100,12 +99,32 @@ public sealed class SignalConfig
     }
 }
 
+/// <summary>Dondurulan değerler. Hepsini <c>eval-threshold</c> basar; elle hesaplanmaz.</summary>
+public sealed class FrozenValues
+{
+    /// <summary>Alarm eşiği. Yuvarlanmaz: Tam double değeri karşılaştırılır.</summary>
+    public double? Threshold { get; set; }
+
+    /// <summary>Kuralların özeti (<see cref="Running.FrozenInputs.RulesSha256"/>): sinyal ve bütün parametreler.</summary>
+    public string? RulesSha256 { get; set; }
+
+    /// <summary>Ayar birimlerinin veri özeti (veri kesimine kadar gözlenmiş).</summary>
+    public string? TuningInputsSha256 { get; set; }
+
+    /// <summary>Kesimdeki öteki birimlerin (geçmiş test pozitifleri, ayara düşmeyen kontroller) veri özeti.</summary>
+    public string? OtherInputsSha256 { get; set; }
+
+    public bool IsComplete =>
+        Threshold is { } t && double.IsFinite(t) && EvaluationConfig.IsSha256(RulesSha256)
+        && EvaluationConfig.IsSha256(TuningInputsSha256) && EvaluationConfig.IsSha256(OtherInputsSha256);
+}
+
 /// <summary>
 /// Ölçüm yapılandırması. Dosyanın SHA-256'sı kilit kaydına yazılır; kilitli testten sonra değişirse raporda görünür.
 /// </summary>
 /// <remarks>
-/// Varsayılanlar Kadircan'ın onayına sunulan değerlerdir. Bölme aralıkları onaylıdır (KONTROL_GRUBU_YONTEMI.md 10.1,
-/// karar 1 ve 2). Eşik, bootstrap sayısı, taban oran, kontrol referans kuralı ve arşiv payı onay bekler.
+/// Varsayılanlar onaylıdır: bölme aralıkları KONTROL_GRUBU_YONTEMI.md 10.1 (karar 1 ve 2); hedef yanlış alarm, bootstrap,
+/// taban oran, kontrol referansı ve arşiv payı DECISIONS 2026-11-16. Taban oran ölçülmedi, varsayımdır.
 /// </remarks>
 public sealed class EvaluationConfig
 {
@@ -139,6 +158,16 @@ public sealed class EvaluationConfig
     /// <summary>Dondurma tarihi F (Hafta 8 commit'i). Kilitli test için zorunlu.</summary>
     public DateTimeOffset? FreezeDate { get; set; }
 
+    /// <summary>
+    /// Veri kesimi: Eşik ve geçmiş veri testi yalnızca bu ana kadar bu sisteme girmiş (<c>observed_at</c>, kontrol üyesinde
+    /// <c>assigned_at</c>) kayıtlarla çalışır. F'den ÖNCE olmalı: Eşik, F'yi belirleyen commit'in içinde yazılıdır, yani veri
+    /// ondan önce kesilir. Toplayıcılar sonradan satır eklese de aynı kesim aynı veriyi verir.
+    /// </summary>
+    public DateTimeOffset? DataCutoff { get; set; }
+
+    /// <summary>Dondurulmuş eşik ve özetler. Kilitli testte zorunlu; varsa geçmiş veri testi de bunlarla çalışır.</summary>
+    public FrozenValues? Frozen { get; set; }
+
     /// <summary>Karar 2: Kilitli test penceresi F'den F + 28 güne kadar.</summary>
     public int LockedWindowDays { get; set; } = 28;
 
@@ -147,7 +176,7 @@ public sealed class EvaluationConfig
 
     public ControlReferencePolicy ControlReference { get; set; } = ControlReferencePolicy.MatchedLag;
 
-    /// <summary>Eşik, ayar kontrollerinde bu yanlış alarm oranına göre seçilir. Varsayılan %1 (onay bekliyor).</summary>
+    /// <summary>Eşik, ayar kontrollerinde bu yanlış alarm oranına göre seçilir. %1 (DECISIONS 2026-11-16).</summary>
     public double TargetFalseAlarmRate { get; set; } = 0.01;
 
     /// <summary>
@@ -157,7 +186,7 @@ public sealed class EvaluationConfig
     /// </summary>
     public IReadOnlyList<SubjectGroup> CalibrationGroups { get; set; } = [SubjectGroup.ControlRandom];
 
-    /// <summary>Bootstrap tekrar sayısı. Varsayılan 2000 (onay bekliyor).</summary>
+    /// <summary>Bootstrap tekrar sayısı. 2000 (DECISIONS 2026-11-16).</summary>
     public int BootstrapIterations { get; set; } = 2000;
 
     /// <summary>
@@ -172,7 +201,7 @@ public sealed class EvaluationConfig
     /// <summary>Bundan az birimde oran ve aralık verilmez, yalnızca ham sayı (ROADMAP Hafta 6).</summary>
     public int MinCountForRates { get; set; } = 10;
 
-    /// <summary>Wayback kaydı için dizine girme payı (gün). Varsayılan 7 (onay bekliyor).</summary>
+    /// <summary>Wayback kaydı için dizine girme payı (gün). 7 (DECISIONS 2026-11-16).</summary>
     public double ArchiveKnownDelayDays { get; set; } = 7;
 
     public SignalConfig Signal { get; set; } = new();
@@ -244,7 +273,31 @@ public sealed class EvaluationConfig
         {
             throw new InvalidOperationException("Yapılandırma değerleri geçersiz ya da sınır dışında.");
         }
+
+        if (DataCutoff >= FreezeDate)
+        {
+            throw new InvalidOperationException("dataCutoff, freezeDate'ten (F) önce olmalı.");
+        }
+
+        if (Frozen is null)
+        {
+            return;
+        }
+
+        if (!Frozen.IsComplete || DataCutoff is null || FreezeDate is null)
+        {
+            throw new InvalidOperationException("frozen bloğu eksik ya da geçersiz: dört değer, dataCutoff ve freezeDate birlikte gerekir.");
+        }
+
+        if (!string.Equals(Frozen.RulesSha256, Running.FrozenInputs.RulesSha256(this), StringComparison.Ordinal))
+        {
+            // Dosyadan okunur okunmaz durur: Sinyal, parametre, F ya da kesim değişmişse eşik artık bu kurallara ait değildir.
+            throw new InvalidOperationException("Sinyal ya da parametreler dondurulan kurallarla aynı değil (frozen.rulesSha256).");
+        }
     }
+
+    internal static bool IsSha256(string? value) =>
+        value is { Length: 64 } && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
 
     /// <summary>
     /// Kipe özel denetim. Kilitli testte kilit ALINMADAN önce çağrılır (mentör maddesi 5): Yapılandırma hatası tek
@@ -256,6 +309,12 @@ public sealed class EvaluationConfig
         if (mode == EvaluationMode.Locked && FreezeDate is null)
         {
             throw new InvalidOperationException("Kilitli test için freezeDate (F) gerekli.");
+        }
+
+        if (mode == EvaluationMode.Locked && Frozen is null)
+        {
+            // İleriye dönük testte istenmez: O test eşik hesaplamaz, alarmları taahhüt edilmiş listeden okur.
+            throw new InvalidOperationException("Kilitli test için frozen bloğu (eşik ve özetler) gerekli; eval-threshold basar.");
         }
 
         if (mode == EvaluationMode.Prospective && string.IsNullOrWhiteSpace(TimestampAuthorityRootFile))

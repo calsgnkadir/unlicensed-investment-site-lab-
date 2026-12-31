@@ -15,7 +15,8 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
    - Ayardaki bir birimle aynı bileşende olan hiçbir birim, dışarıda kalmış olsa bile, ileriye dönük teste girmez.
    - İlk sertifikası bilinmeyen birim iki tarafta da dışarıda kalır.
    - F'den sonraki kontrol yalnızca kilitli pencereye girebilir.
-3. **Eşik** (`Running/Predictor.cs`, `ThresholdSelector`)
+   - Referansı F'den önce olan G4b üyesi hep ayardadır, geçmiş teste gitmez (yöntem 7.3 madde 4).
+3. **Eşik** (`Running/ThresholdCalibration.cs`; seçim kuralı `Running/Predictor.cs`, `ThresholdSelector`)
    - Yalnızca ayar bölmesindeki G4 kontrollerinden seçilir. G3 yalnızca betimleyicidir: ham sayı yazılır, yanlış alarm oranı hesaplanmaz (karar 2026-12-25).
    - Hedef yanlış alarm oranı %1'dir (onaylandı, DECISIONS 2026-11-16).
 4. **Test tahmini**
@@ -62,6 +63,21 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
 - İleriye dönük test için `timestampAuthorityRootFile` alanı zorunludur. Bu alan, TSA kök sertifikasının yoludur (DER ya da PEM). Kök ayrıca sabitlenmiş listede olmalıdır (aşağıda).
 - git, PATH'teki tam yollardan bulunur. Göreli girdiler ve çalışma klasörü atlanır. İstenirse `Git:Path` ayarı ya da `Git__Path` ortam değişkeniyle tam yol olarak verilebilir.
 
+## Dondurma
+
+```
+dotnet run --project src/Fraud.Collectors -- eval-threshold --config <dosya>
+```
+
+- Yapılandırmada `freezeDate`, `dataCutoff` (F'den önce) ve `signal.domesticBrandsSha256` dolu olmalı.
+- Komut yalnızca ayar birimlerini puanlar. Test sonucu basmaz, kilide dokunmaz.
+- Bastığı dört değer `frozen` alanına yazılır: `threshold`, `rulesSha256`, `tuningInputsSha256`, `otherInputsSha256`.
+- `dataCutoff` varsa yalnızca o ana kadar sisteme girmiş kayıtlar kullanılır (`observed_at`, üyede `assigned_at`). Sonradan gelen satır eşiği ve özeti değiştirmez.
+- `frozen` varken sinyal ya da bir parametre değişirse dosya okunurken hata verilir.
+- Kilitli test dört değeri kilitten **önce** yeniden hesaplar. Biri tutmazsa durur ve hak harcanmaz. Geçmiş veri testi de `frozen` varsa aynı denetimden geçer, aynı eşikle ve kesimdeki veriyle çalışır.
+- Kilitli teste F'den sonra eklenen kontrol üyesi girmez (`Running/FrozenInputs.cs`, `LockedSubjects`).
+- Sınır: Sinyal **kodunun** değişmesini özet görmez, commit gösterir. Silinen satır ya da eski tarihli `observed_at` ile elle eklenen satır özeti bozar ve kilitli test durur.
+
 ## Kilitli test
 
 ```
@@ -91,7 +107,7 @@ Derleme `-nodeReuse:false --disable-build-servers` ile yapılır. Böylece derle
 
 Her iki aşamada da depo kökü `git rev-parse --show-toplevel` çıktısıyla aynı olmalıdır. Bütün git çağrıları `-c core.fsmonitor=false` ile yapılır. Denetimler:
 
-1. Yapılandırmanın tamamı doğrulanmış, `freezeDate` dahil. Böylece bir yapılandırma hatası tek çalıştırma hakkını harcamaz.
+1. Yapılandırmanın tamamı doğrulanmış, `freezeDate` ve `frozen` dahil. Böylece bir yapılandırma hatası tek çalıştırma hakkını harcamaz.
 2. `--commit` 40 karakterlik bir git kimliği ve `git rev-parse HEAD` ile aynı.
 3. Çalışma ağacı temiz:
    - `git status --porcelain` boş.
@@ -100,7 +116,7 @@ Her iki aşamada da depo kökü `git rev-parse --show-toplevel` çıktısıyla a
 4. Yapılandırma dosyası depoda izleniyor. Bu yüzden özeti, dondurulmuş commit'teki dosyanın özetidir.
 5. (Yalnızca iç kip) Program geçici worktree'nin içinden derlenmiş ve derlendiği commit (`AssemblyInformationalVersion` içindeki `+sha`) HEAD ile aynı.
 
-Kilit dosyası git ortak klasöründe, `CreateNew` ile ve veri yüklenmeden önce yazılır. Yarıda kesilen çalıştırma da "kullanıldı" sayılır. İkinci çalıştırma yalnızca `--allow-rerun true --reason "..."` ile olur; bu durumda rapor "YENİDEN ÇALIŞTIRMA" diye başlar.
+Kilit dosyası git ortak klasöründe, `CreateNew` ile ve test verisi yüklenmeden önce yazılır. Kilitten önce yalnızca kesimdeki veri okunur ve dondurulmuş değerler denetlenir. Yarıda kesilen çalıştırma da "kullanıldı" sayılır. İkinci çalıştırma yalnızca `--allow-rerun true --reason "..."` ile olur; bu durumda rapor "YENİDEN ÇALIŞTIRMA" diye başlar.
 
 **Zorunlu dış çapa:** Kilit dosyası yereldir. Depo başka bir klasöre klonlanırsa kilit görünmez. Bu yüzden komut, kilidi alır almaz şunları yapar:
 

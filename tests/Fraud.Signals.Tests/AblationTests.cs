@@ -134,7 +134,14 @@ public sealed class AblationTests
             TimestampAuthorityRootFile = "tsa.pem",
             Signal = new SignalConfig { Name = "sum", Ablation = true },
         };
-        Assert.Throws<InvalidOperationException>(() => config.ValidateFor(mode));
+        config.DataCutoff = Now.AddDays(-1);
+        config.Frozen = new FrozenValues
+        {
+            Threshold = 1, RulesSha256 = Fraud.Evaluation.Running.FrozenInputs.RulesSha256(config),
+            TuningInputsSha256 = new string('a', 64), OtherInputsSha256 = new string('b', 64),
+        };
+        var refused = Assert.Throws<InvalidOperationException>(() => config.ValidateFor(mode));
+        Assert.Contains("Ablasyon", refused.Message, StringComparison.Ordinal);
         config.ValidateFor(EvaluationMode.Historical);
     }
 }

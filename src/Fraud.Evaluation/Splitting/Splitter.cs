@@ -45,7 +45,8 @@ public sealed record SplitResult(
 /// <item>Pozitif: Bülten 2026/1–18 → ayar, 2026/20–77 → geçmiş test, karar tarihi [F, F+28] → kilitli. Diğerleri dışarıda.</item>
 /// <item>Çerçeveli kontrol (K/N): Referansı [F, F+28] içindeyse kilitli; F'den sonraysa dışarıda. Değilse ilk
 /// sertifika ayı M'deki pozitiflerin ayar : test oranıyla, küme özetine göre ayar ya da teste gider. M'de pozitif
-/// yoksa "eşleşmesiz" sayılır ve yalnızca ayara (yanlış alarm ayarı) girer.</item>
+/// yoksa "eşleşmesiz" sayılır ve yalnızca ayara (yanlış alarm ayarı) girer. G4b bu orana girmez: referansı F'den önceyse hep
+/// ayardadır (7.3 madde 4), geçmiş teste hiç gitmez.</item>
 /// <item>Zamanla eşleşmeyen kontrol (G1, G2, G4a, kripto listesi): Küme özetiyle %70 ayar, %30 test; kilitli teste girmez.</item>
 /// <item>Bütünlük: Aynı bülteni ya da aynı kümeyi paylaşan birimler tek bileşendir. Bileşen birden fazla bölmeye
 /// düştüyse bütünü EN ERKEN bölmeye (ayar) taşınır. Böylece bir bülten veya operatör iki tarafta birden görünmez.
@@ -141,6 +142,14 @@ public static class Splitter
         if (s.FirstCertificateAt is not { } first)
         {
             return SplitPart.Excluded;
+        }
+
+        if (s is { Group: SubjectGroup.ControlRandom, Subgroup: Subgroup.FrameNeutral })
+        {
+            // G4b: F'den önce görülen üye yalnızca ayar tarafındadır (KONTROL_GRUBU_YONTEMI.md 7.3 madde 4; DECISIONS 2026-12-31).
+            // Madde 2'deki ay oranı geneldir, madde 4 canlı akıştan gelen grup için özeldir. Buraya yalnızca referansı F'den önce
+            // olan üye gelir; F'den sonra eklenen üyeyi yükleyici zaten almaz (veri kesimi).
+            return SplitPart.Tuning;
         }
 
         var month = MonthKey(first);

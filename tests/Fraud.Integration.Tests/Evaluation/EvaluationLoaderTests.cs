@@ -198,7 +198,8 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         var ct = TestContext.Current.CancellationToken;
         var repo = TempRepo();
         var config = Path.Combine(_dir, "eval.json");
-        await File.WriteAllTextAsync(config, """{ "freezeDate": "2026-12-06T00:00:00+03:00" }""", ct);
+        await File.WriteAllTextAsync(config, FrozenRunTests.FrozenJson(
+            new EvaluationConfig { FreezeDate = new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.FromHours(3)) }), ct);
         using var output = new StringWriter();
         var lockFile = Path.Combine(repo.Root, "data", "private", "evaluation", "locked-run.json");
 
@@ -373,7 +374,11 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         Assert.Throws<InvalidOperationException>(() => config.ValidateFor(EvaluationMode.Locked));
         config.ValidateFor(EvaluationMode.Historical); // geçmiş veri testinde zorunlu değil
 
+        config.DataCutoff = Now.AddDays(-1);
+        config.Frozen = FrozenRunTests.Values(config);
+        Assert.Contains("domesticBrandsSha256", Assert.Throws<InvalidOperationException>(() => config.ValidateFor(EvaluationMode.Locked)).Message, StringComparison.Ordinal);
         config.Signal.DomesticBrandsSha256 = new string('a', 64);
+        config.Frozen = FrozenRunTests.Values(config);
         config.ValidateFor(EvaluationMode.Locked);
         config.Signal.DomesticBrandsSha256 = "kisa";
         Assert.Throws<InvalidOperationException>(() => config.ValidateFor(EvaluationMode.Historical));

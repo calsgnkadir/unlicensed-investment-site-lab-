@@ -143,7 +143,8 @@ public sealed record Subject
 
     public bool IsPositive => Group == SubjectGroup.Positive;
 
-    /// <summary>Kontrol üyesinin kurulduğu ISO hafta (G3, G4b). Kilitli testte "F'de dondurulmuş üyeler" bununla seçilir.</summary>
+    /// <summary>Kontrol üyesinin kurulduğu ISO hafta (G3, G4b). "F'den önce sabitlenmiş mi" sorusuna bakılmaz: Hafta geç
+    /// kurulabilir; o soruyu veri kesimi (<c>assigned_at</c>) cevaplar.</summary>
     public string? Week { get; init; }
 
     /// <summary>Üyeyi kayda geçiren taahhüt.</summary>

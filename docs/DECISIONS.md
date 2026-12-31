@@ -395,3 +395,17 @@ Kadircan verdi. Hiçbir sinyal, eşik ya da ağ sonucu görülmeden yazıldı. E
 - Cevap alamayan alan adlarının günlük deneme sayısı arttı (en çok 3). İki grupta da aynı kural geçerlidir.
 
 **Reddedilen seçenekler:** 20 saatlik önbelleği kısaltmak (kayma sürerdi). Kontrol üyelerini 03:00'e kadar bekletmek (makine yalnızca 00:00-03:00 arasında açıksa üye o hafta kaçardı).
+
+## 2026-12-31: Dondurma kodu: veri kesimi, dondurulmuş eşik ve özetler
+
+Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Yeni komut gerçek veride henüz çalıştırılmadı.
+
+1. **Veri kesimi (`dataCutoff`):** Eşik ve geçmiş veri testi yalnızca bu ana kadar sisteme girmiş kayıtlarla çalışır. Kesim F'den önce olmak zorundadır. Kontrol üyesinde `assigned_at` alanına bakılır, haftaya bakılmaz, çünkü bir hafta geç kurulabilir.
+2. **Eşik komutu:** `eval-threshold` yalnızca ayar birimlerini puanlar. Eşiği, ayar sayılarını ve özetleri basar. Test sonucu basmaz, kilitli test hakkını kullanmaz.
+3. **Dondurulan değerler:** Eşik, kural özeti ve iki veri özeti yapılandırmaya yazılır. Kilitli test bunları kilitten önce yeniden hesaplar. Biri tutmazsa durur ve hak harcanmaz. Geçmiş veri testi de aynı eşikle çalışır.
+4. **Erken çalıştırma:** F+28 dolmadan kilitli test başlamaz, hak harcanmaz.
+5. **F'den sonra eklenen kontrol üyesi** eşiği ve kilitli testi değiştirmez, yalnızca ileriye dönük teste girer.
+6. **G4b (yorum, Kadircan'ın onayı bekleniyor):** Referansı F'den önce olan üye yalnızca ayardadır. Referansı [F, F+28] içinde olan üye 2026-11-16 kararına göre kilitli teste girer. Aynı üye eşikte kullanılmaz.
+7. **Uygulanmayan kural (karar bekliyor):** Pozitifle bağlı kontroller ayrılmadı. Kontrol için hangi tarihe kadarki verinin ve hangi bağların kullanılacağı yöntemde yazılı değil.
+
+**Sınırlar:** Özet, sinyal kodunun değiştiğini göstermez, onu commit gösterir. Kesimden önceki bir satır silinir ya da eski tarihle elle eklenirse özet tutmaz ve kilitli test durur. F günü veritabanı yedeğinin SHA-256'sı da saklanır.

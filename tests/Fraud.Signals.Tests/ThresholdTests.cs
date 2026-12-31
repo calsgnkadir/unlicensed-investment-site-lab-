@@ -15,7 +15,7 @@ public sealed class ThresholdTests
     private static EvaluationConfig Config() => new() { TargetFalseAlarmRate = 0.10, BootstrapIterations = 200 };
 
     /// <summary>
-    /// Uydurma veri. Pozitiflerin yarısının adında "yatirim" var. G4 (Çerçeve N) adlarında terim yok. G3 adları
+    /// Uydurma veri. Pozitiflerin yarısının adında "yatirim" var. G4 (G4a ve G4b) adlarında terim yok. G3 adları
     /// <paramref name="g3Name"/>'den gelir; Çerçeve K ise bu adlar terim taşır (K tanım gereği süzgeçten geçmiştir).
     /// </summary>
     private static (List<Subject> Subjects, List<Observation> Observations) Build(int g3Count, Subgroup g3Frame, Func<int, string> g3Name)
@@ -43,7 +43,8 @@ public sealed class ThresholdTests
         {
             var id = "r" + i.ToString("D4", CultureInfo.InvariantCulture);
             var first = new DateTimeOffset(2025, 6, 1, 0, 0, 0, TimeSpan.Zero).AddDays(i % 365);
-            Add(new Subject(id, SubjectGroup.ControlRandom, Subgroup.FrameNeutral, null, null, id, firstCertificateAt: first),
+            // Yarısı G4a (çerçevesiz): G4b (Çerçeve N) hep ayardadır, test tabakasında yalnızca G4a görünür (7.3 madde 4 ve 5).
+            Add(new Subject(id, SubjectGroup.ControlRandom, i % 2 == 0 ? Subgroup.None : Subgroup.FrameNeutral, null, null, id, firstCertificateAt: first),
                 "deneme" + "x" + i.ToString(CultureInfo.InvariantCulture) + ".test", first);
         }
 

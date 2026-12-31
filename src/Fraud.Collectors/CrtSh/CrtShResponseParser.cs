@@ -62,6 +62,9 @@ public static class CrtShResponseParser
             }
 
             var byId = new Dictionary<long, CrtShCertificate>();
+            // Birden çok satırda gelen kimliklerin adları. Sıralama satır başına değil en sonda bir kez yapılır: yoksa binlerce satırlı
+            // tek bir kimlik süreyi karesel büyütür.
+            var mergedNames = new Dictionary<long, HashSet<string>>();
             var skipped = 0;
             foreach (var element in document.RootElement.EnumerateArray())
             {
@@ -74,13 +77,23 @@ public static class CrtShResponseParser
 
                 if (byId.TryGetValue(certificate.CrtShId, out var existing))
                 {
-                    var names = existing.Names.Union(certificate.Names, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-                    byId[certificate.CrtShId] = existing with { Names = names };
+                    if (!mergedNames.TryGetValue(certificate.CrtShId, out var names))
+                    {
+                        names = new HashSet<string>(existing.Names, StringComparer.Ordinal);
+                        mergedNames.Add(certificate.CrtShId, names);
+                    }
+
+                    names.UnionWith(certificate.Names);
                 }
                 else
                 {
                     byId.Add(certificate.CrtShId, certificate);
                 }
+            }
+
+            foreach (var (id, names) in mergedNames)
+            {
+                byId[id] = byId[id] with { Names = names.Order(StringComparer.Ordinal).ToList() };
             }
 
             return new CrtShParseResult(true, byId.Values.OrderBy(c => c.CrtShId).ToList(), skipped);

@@ -41,7 +41,7 @@ public static class EvaluationCommands
     /// atlayan kanca. Komut satırından erişilemez; <see cref="EvalRunAsync(FraudDbContext, IDomainNameNormalizer, IReadOnlyDictionary{string, string?}, TextWriter, CancellationToken, RepoContext?)"/>
     /// kancayı her zaman boş verir.
     /// </summary>
-    internal sealed record TestHooks(IReadOnlySet<string> PinnedTsaRoots, Func<string, (string Commit, DateTimeOffset Date)?> PinCommit);
+    internal sealed record TestHooks(IReadOnlySet<string> PinnedTsaRoots, Func<string, (string Commit, DateTimeOffset Date)?> PinCommit, DateTimeOffset? Now = null);
 
     internal static async Task<int> EvalRunCoreAsync(
         FraudDbContext db, IDomainNameNormalizer normalizer, IReadOnlyDictionary<string, string?> args, TextWriter output,
@@ -63,6 +63,13 @@ public static class EvaluationCommands
         // Yapılandırmanın TAMAMI kilitten önce doğrulanır (mentör maddesi 5): hata tek hakkı harcamasın.
         config.ValidateFor(mode);
 
+        // İleriye dönük test veri kesimi kullanmaz: F'den sonra eklenen kontrol üyeleri o teste girer.
+        var usesCutoff = config.DataCutoff is not null && mode != EvaluationMode.Prospective;
+        if (usesCutoff && ThresholdCommand.CutoffProblem(config, args) is { } cutoffProblem)
+        {
+            await output.WriteLineAsync("Test başlamadı (kilit alınmadı): " + cutoffProblem).ConfigureAwait(false);
+            return 64;
+        }
 
         // E11 ve E13: Kilitli ve ileriye dönük kip, ana ağaçtan çağrıldıysa (ya da program geçici worktree'nin içinden
         // derlenmemişse) temiz bir geçici worktree'de derlenip orada çalışır. Sonucu yalnızca oradaki "iç" çalıştırma basar.
@@ -75,13 +82,39 @@ public static class EvaluationCommands
 
         // Sinyal kaynakları (sözlük, marka listesi) kilitten ÖNCE okunur: eksik dosya ya da tutmayan özet tek hakkı harcamasın.
         // Kilitli kipte bu satır temiz worktree'deki iç çalıştırmada işler (S1: liste orada G1 taahhüdünden üretilir).
-        if (await SignalCommands.LoadResourcesAsync(config.Signal, mode, db, repo, output, cancellationToken).ConfigureAwait(false) is not { } loaded)
+        // Dondurulmuş değer varsa geçmiş veri testi de marka listesini dosyadan değil taahhütten alır: eşik o listeyle hesaplandı.
+        var resourceMode = config.Frozen is null ? mode : EvaluationMode.Locked;
+        if (await SignalCommands.LoadResourcesAsync(config.Signal, resourceMode, db, repo, output, cancellationToken).ConfigureAwait(false) is not { } loaded)
         {
             return 2;
         }
 
         var resources = loaded.Resources;
         var signal = SignalCatalog.Create(config.Signal, resources);
+
+        var loader = new EvaluationDataLoader(db, normalizer, EvaluationDataLoader.LoadOrCreateKey(repo.PrivatePath(SubjectKeyFile)));
+
+        // Kesimdeki veri: eşik ve özetler kilitten ÖNCE denetlenir, uyuşmazlık tek hakkı harcamasın. Bu veride kilitli test pozitifi
+        // yoktur ve yalnızca ayar kontrolleri puanlanır; yani kilitten önce hiçbir test sonucu oluşmaz.
+        EvaluationData? atCutoff = null;
+        ThresholdCalibration? calibration = null;
+        if (usesCutoff)
+        {
+            atCutoff = await loader.LoadAsync(null, config.ArchiveKnownDelay, prospective: false, cancellationToken, config.DataCutoff).ConfigureAwait(false);
+            calibration = ThresholdCalibration.Compute(config, atCutoff.Subjects, atCutoff.Observations, signal, config.DataCutoff!.Value);
+            if (config.Frozen is not null
+                && ThresholdCommand.Mismatch(config, calibration, atCutoff.Subjects, atCutoff.Observations) is { } mismatch)
+            {
+                await output.WriteLineAsync("Test başlamadı (kilit alınmadı): " + mismatch).ConfigureAwait(false);
+                return 2;
+            }
+        }
+
+        if (mode == EvaluationMode.Locked && LockedWindowOpenProblem(config, testHooks?.Now ?? DateTimeOffset.UtcNow) is { } tooEarly)
+        {
+            await output.WriteLineAsync("Test başlamadı (kilit alınmadı): " + tooEarly).ConfigureAwait(false);
+            return 2;
+        }
 
         LockedRunTicket? ticket = null;
         if (mode == EvaluationMode.Locked)
@@ -95,7 +128,7 @@ public static class EvaluationCommands
             // önce yeni konuma taşınır; böylece --allow-rerun ile bile ikinci çalıştırma "ilk" görünmez.
             var lockPath = repo.LockFilePath();
 
-            // Kilit veri yüklenmeden önce alınır: Yarıda kesilen çalıştırma da "kullanıldı" sayılır.
+            // Kilit test verisi yüklenmeden önce alınır: Yarıda kesilen çalıştırma da "kullanıldı" sayılır.
             ticket = LockedRunGuard.AcquireWithLegacy(
                 lockPath, repo.PrivatePath(config.LockFile), Convert.ToHexStringLower(SHA256.HashData(configBytes)), commit,
                 DateTimeOffset.UtcNow, allowRerun: Arg(args, "allow-rerun") == "true", rerunReason: Arg(args, "reason"),
@@ -103,7 +136,6 @@ public static class EvaluationCommands
             await WriteAnchorInstructionsAsync(lockPath, output, cancellationToken).ConfigureAwait(false);
         }
 
-        var loader = new EvaluationDataLoader(db, normalizer, EvaluationDataLoader.LoadOrCreateKey(repo.PrivatePath(SubjectKeyFile)));
         (IReadOnlySet<string> Ids, DateTimeOffset Time)? committed = null;
         if (mode == EvaluationMode.Prospective)
         {
@@ -123,19 +155,26 @@ public static class EvaluationCommands
             }
         }
 
+        // Geçmiş veri testi kesimdeki veriyle çalışır. Kilitli test bugünkü veriyi de okur (yeni pozitifler, kontrollerin F'den sonraki
+        // sertifikaları), ama birim listesi FrozenInputs.LockedSubjects ile kurulur: F'den sonraki kontrol üyesi girmez.
         var data = await loader.LoadAsync(
-            Arg(args, "clusters"), config.ArchiveKnownDelay, mode == EvaluationMode.Prospective, cancellationToken)
-            .ConfigureAwait(false);
+            Arg(args, "clusters"), config.ArchiveKnownDelay, mode == EvaluationMode.Prospective, cancellationToken,
+            asOf: mode == EvaluationMode.Historical ? config.DataCutoff : null).ConfigureAwait(false);
+        if (mode == EvaluationMode.Locked)
+        {
+            data = LockedData(config, atCutoff!, data);
+        }
 
         var c = data.Counts;
         await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-            $"Yüklendi: pozitif={c.Positives}, kontrol={c.Controls}, reddedilen kontrol satırı={c.ControlsRejected}, pozitifle çakışan (E01)={c.ControlsOverlappingPositives}, sertifika={c.Certificates}, arşiv={c.Archives}, dns={c.DnsRows}"))
+            $"Yüklendi{(usesCutoff ? " (veri kesimine kadar)" : string.Empty)}: pozitif={c.Positives}, kontrol={c.Controls}, reddedilen kontrol satırı={c.ControlsRejected}, pozitifle çakışan (E01)={c.ControlsOverlappingPositives}, sertifika={c.Certificates}, arşiv={c.Archives}, dns={c.DnsRows}"))
             .ConfigureAwait(false);
 
         if (config.Signal.Ablation)
         {
             // Yalnızca geçmiş veri testi (ValidateFor bunu zorunlu kılar). Her satır aynı bölme ve eşik kuralıyla çalışır.
-            var rows = Ablation.Run(config, data.Subjects, data.Observations, SignalCatalog.Parts(config.Signal, resources));
+            // Kesim varsa "şimdi" kesimdir; o zaman "sum" sinyalinin TOPLAM satırı yukarıda denetlenen eşikle aynı eşiği bulur.
+            var rows = Ablation.Run(config, data.Subjects, data.Observations, SignalCatalog.Parts(config.Signal, resources), usesCutoff ? config.DataCutoff : null);
             await output.WriteAsync(Ablation.ToText(rows)).ConfigureAwait(false);
             return 0;
         }
@@ -157,11 +196,34 @@ public static class EvaluationCommands
                 profileOf = new NetworkIndex(network).ProfileOf;
             }
 
-            report = EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket, networkProfileOf: profileOf);
+            report = EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket,
+                // Geçmiş testin "şimdi"si kesimdir (kontrol referansı kesimi aşmasın); kilitli testinki bugündür.
+                now: mode == EvaluationMode.Historical ? config.DataCutoff : null, networkProfileOf: profileOf, calibration: calibration);
         }
 
         await output.WriteAsync(report.ToText()).ConfigureAwait(false);
         return 0;
+    }
+
+    /// <summary>
+    /// Kilitli testin penceresi [F, F+28] dolmadan çalıştırılırsa nedeni, doluysa <c>null</c>. Erken çalıştırma tek hakkı yarım
+    /// pencereyle harcardı. Bitiş anı pencereye dahildir (<see cref="Fraud.Evaluation.Splitting.Splitter"/>), o yüzden eşitlik de erkendir.
+    /// </summary>
+    internal static string? LockedWindowOpenProblem(EvaluationConfig config, DateTimeOffset now)
+    {
+        var end = config.FreezeDate!.Value + config.LockedWindow;
+        return now > end ? null : string.Create(CultureInfo.InvariantCulture, $"kilitli testin penceresi {end.ToUniversalTime():u} anında bitiyor, daha dolmadı.");
+    }
+
+    /// <summary>
+    /// Kilitli testin verisi. Sayılar kesimdeki verinindir: F'den sonra eklenen kontrol üyesi "Yüklendi" satırını da değiştirmesin.
+    /// Yeni pozitiflerin sayısı raporun kendisinde yazar.
+    /// </summary>
+    internal static EvaluationData LockedData(EvaluationConfig config, EvaluationData atCutoff, EvaluationData current)
+    {
+        var subjects = FrozenInputs.LockedSubjects(config, atCutoff.Subjects, current.Subjects);
+        var ids = subjects.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        return new EvaluationData(subjects, [.. current.Observations.Where(o => ids.Contains(o.SubjectId))], atCutoff.Counts);
     }
 
     /// <summary>
@@ -537,7 +599,7 @@ public static class EvaluationCommands
     }
 
     /// <summary>Boyut sınırlı okuma (E7): Dosya sınırdan büyükse okunmaz.</summary>
-    private static async Task<byte[]> ReadLimitedAsync(string path, int maxBytes, CancellationToken cancellationToken)
+    internal static async Task<byte[]> ReadLimitedAsync(string path, int maxBytes, CancellationToken cancellationToken)
     {
         if (new FileInfo(path).Length > maxBytes)
         {
@@ -553,7 +615,7 @@ public static class EvaluationCommands
         return text is "Historical" or "Locked" or "Prospective" && Enum.TryParse(text, out mode);
     }
 
-    private static string? Arg(IReadOnlyDictionary<string, string?> args, string name) =>
+    internal static string? Arg(IReadOnlyDictionary<string, string?> args, string name) =>
         args.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
 
     private static bool IsSafeName(string name) => name.Length is > 0 and <= 64 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');

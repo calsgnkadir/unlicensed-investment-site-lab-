@@ -116,7 +116,7 @@ public sealed class HostileSourceResponseTests
         watch.Stop();
         Assert.Single(result.Certificates);
         Assert.Equal(5000, result.Certificates[0].Names.Count);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Birleştirme {watch.Elapsed.TotalSeconds:F1} sn sürdü.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"Birleştirme {watch.Elapsed.TotalSeconds:F1} sn sürdü.");
     }
 
     [Fact]

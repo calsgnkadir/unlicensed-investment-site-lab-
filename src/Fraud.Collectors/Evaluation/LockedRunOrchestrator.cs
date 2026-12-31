@@ -25,7 +25,7 @@ namespace Fraud.Collectors.Evaluation;
 /// <item>Ana ağaçta: commit = HEAD, ağaç temiz, src/ ve tests/ altında yok sayılan dosya yok, yapılandırma izleniyor.</item>
 /// <item><c>git -c core.fsmonitor=false worktree add --detach &lt;geçici&gt; HEAD</c>.</item>
 /// <item>Geçici klasörde <c>dotnet build src/Fraud.Collectors -c Release</c>.</item>
-/// <item>Derlenen programla aynı komut, geçici klasörde. İç kip kilidi alır, veriyi yükler, raporu basar.</item>
+/// <item>Derlenen programla aynı komut, geçici klasörde. İç kip dondurulmuş değerleri denetler, kilidi alır, test verisini yükler, raporu basar.</item>
 /// <item>Ne olursa olsun geçici worktree silinir.</item>
 /// </list>
 /// </remarks>

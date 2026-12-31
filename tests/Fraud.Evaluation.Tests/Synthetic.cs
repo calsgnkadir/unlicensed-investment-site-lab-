@@ -49,4 +49,18 @@ internal static class Synthetic
 
         return (subjects, observations);
     }
+
+    /// <summary>Yapılandırmaya geçerli bir dondurma bloğu ekler. Veri özetleri verilmezse uydurmadır.</summary>
+    public static EvaluationConfig Freeze(EvaluationConfig config, DateTimeOffset cutoff, double threshold, string? tuning = null, string? other = null)
+    {
+        config.DataCutoff = cutoff;
+        config.Frozen = new FrozenValues
+        {
+            Threshold = threshold,
+            RulesSha256 = Running.FrozenInputs.RulesSha256(config),
+            TuningInputsSha256 = tuning ?? new string('a', 64),
+            OtherInputsSha256 = other ?? new string('b', 64),
+        };
+        return config;
+    }
 }

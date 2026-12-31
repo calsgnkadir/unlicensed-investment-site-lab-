@@ -39,14 +39,23 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
     /// </summary>
     public static DateTimeOffset DecisionTime(DateOnly date) => new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(3));
 
+    /// <param name="asOf">
+    /// Veri kesimi. Verilirse yalnızca o ana kadar bu sisteme girmiş kayıtlar yüklenir: karar, sertifika ve arşivde
+    /// <c>observed_at</c>, kontrol üyesinde <c>assigned_at</c>, tam site sayısında <c>san_checked_at</c>, DNS'te <c>queried_at</c>.
+    /// Kontrolde hafta (<c>week</c>) kullanılmaz: Bir hafta aylar sonra kurulabilir (2026-W48, 25 Aralık'ta kuruldu).
+    /// <c>assigned_at</c>, taahhüt oluştuktan sonra üyeyle aynı veritabanı işleminde yazılır; dışarıdan kanıtı commit'teki taahhüt dosyasıdır.
+    /// </param>
+    /// <remarks>Sınır: Kesim, silinen ya da eski tarihli <c>observed_at</c> ile elle eklenen satırı fark edemez; veri özeti eder.</remarks>
     public async Task<EvaluationData> LoadAsync(
-        string? clustersCsv, TimeSpan archiveDelay, bool prospective, CancellationToken cancellationToken)
+        string? clustersCsv, TimeSpan archiveDelay, bool prospective, CancellationToken cancellationToken, DateTimeOffset? asOf = null)
     {
+        // Kesim yoksa bütün satırlar. Npgsql yalnızca UTC ofsetli zaman kabul eder.
+        var cutoff = asOf?.ToUniversalTime() ?? DateTimeOffset.MaxValue.ToUniversalTime();
         var clusters = clustersCsv is null ? new Dictionary<string, string>(StringComparer.Ordinal) : ReadClusters(clustersCsv);
 
         // 1) Pozitifler.
         var actions = await db.OfficialActions
-            .Where(a => a.Source == OfficialActionSource.SpkBulletin)
+            .Where(a => a.Source == OfficialActionSource.SpkBulletin && a.ObservedAt <= cutoff)
             .Select(a => new { a.Domain.RegistrableDomain, a.BulletinNumber, a.DecisionDate })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var earliest = actions
@@ -60,6 +69,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         var rejected = 0;
         var overlapping = 0;
         var memberRows = await db.ControlMembers
+            .Where(m => m.AssignedAt <= cutoff)
             .Select(m => new { m.Domain.RegistrableDomain, m.Group, m.Frame, m.Week, m.CommitmentId, m.FirstCertificateAt, m.TurkeyLinked })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var g2BelowMinimum = await G2BelowMinimumAsync(cancellationToken).ConfigureAwait(false);
@@ -72,6 +82,9 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
                 continue;
             }
 
+            // "Pozitife bağlı" (E05) işareti bugün HEP false. Yöntem 7.5 "aynı kümedeyse" der, ama şunlar yazılı değil: kontrol için
+            // hangi ana kadarki veri, ağ kenarı var mı, geçmiş test pozitifi de eşik kümesinden kontrol çıkarır mı. Karar gelmeden
+            // kural uydurulmaz; raporda "uygulanmadı" diye yazılır.
             controlRows.Add(new ControlRow(
                 m.RegistrableDomain, GroupOf(m.Group), FrameOf(m.Frame), false, m.FirstCertificateAt, null, m.Week, m.CommitmentId, m.TurkeyLinked,
                 BuildBelowMinimum: m.Group == Fraud.Domain.Control.ControlGroup.G2 && g2BelowMinimum));
@@ -87,15 +100,15 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         var domainIds = nameOfDomainId.Keys.ToList();
 
         var certificates = await db.CertificateDomains
-            .Where(cd => domainIds.Contains(cd.DomainId))
-            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names, cd.Certificate.SanRegistrableDomainCount })
+            .Where(cd => domainIds.Contains(cd.DomainId) && cd.ObservedAt <= cutoff && cd.Certificate.ObservedAt <= cutoff)
+            .Select(cd => new { cd.DomainId, cd.Certificate.IssuerName, cd.Certificate.SerialNumber, cd.Certificate.NotBefore, cd.Certificate.ObservedAt, cd.Certificate.Names, cd.Certificate.SanRegistrableDomainCount, cd.Certificate.SanCheckedAt })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var archives = await db.ArchiveSnapshots
-            .Where(a => domainIds.Contains(a.DomainId))
+            .Where(a => domainIds.Contains(a.DomainId) && a.ObservedAt <= cutoff)
             .Select(a => new { a.DomainId, a.CapturedAt, a.ObservedAt })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var dns = await db.DnsSnapshots
-            .Where(s => domainIds.Contains(s.DomainId))
+            .Where(s => domainIds.Contains(s.DomainId) && s.QueriedAt <= cutoff)
             .Select(s => new { s.DomainId, s.QueriedAt })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
@@ -109,7 +122,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         var siteCountOf = certificates
             .GroupBy(c => IssuanceId(c.IssuerName, c.SerialNumber), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => KnownSiteCount(
-                g.Max(c => c.SanRegistrableDomainCount),
+                g.Max(c => asOf is null || c.SanCheckedAt <= cutoff ? c.SanRegistrableDomainCount : null),
                 // Çözülemeyen ad atlanır: sayı yine alt sınırdır.
                 g.SelectMany(c => c.Names).Select(n => SanNameCounter.RegistrableDomainOf(n, normalizer)).OfType<string>()
                     .Distinct(StringComparer.Ordinal).Count()), StringComparer.Ordinal);
