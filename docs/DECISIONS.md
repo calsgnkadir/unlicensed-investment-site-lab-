@@ -375,7 +375,7 @@ Kadircan verdi. Hiçbir sinyal, eşik ya da ağ sonucu görülmeden yazıldı. E
 
 - Kilitli test ve eşik, F tarihinde dondurulmuş kontrol üyeleriyle çalışır. F'den sonra eklenen üye bunları değiştiremez.
 - F'den önce görülen G4b üyeleri yalnızca ayar tarafındadır.
-- Pozitifle bağlı kontroller ana yanlış alarm oranına girmez, ayrı raporlanır.
+- Pozitifle bağlı kontroller ana yanlış alarm oranına girmez, ayrı raporlanır. (Aynı gün değişti: uygulanmayacak, aşağıdaki "Dondurma kodu" kaydı.)
 
 ## 2026-12-31: DNS takvim gününe göre çalışır, ağ ön kontrolü eklendi, SERVFAIL satırı korunur
 
@@ -405,7 +405,7 @@ Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Yeni komut gerç
 3. **Dondurulan değerler:** Eşik, kural özeti ve iki veri özeti yapılandırmaya yazılır. Kilitli test bunları kilitten önce yeniden hesaplar. Biri tutmazsa durur ve hak harcanmaz. Geçmiş veri testi de aynı eşikle çalışır.
 4. **Erken çalıştırma:** F+28 dolmadan kilitli test başlamaz, hak harcanmaz.
 5. **F'den sonra eklenen kontrol üyesi** eşiği ve kilitli testi değiştirmez, yalnızca ileriye dönük teste girer.
-6. **G4b (yorum, Kadircan'ın onayı bekleniyor):** Referansı F'den önce olan üye yalnızca ayardadır. Referansı [F, F+28] içinde olan üye 2026-11-16 kararına göre kilitli teste girer. Aynı üye eşikte kullanılmaz.
-7. **Uygulanmayan kural (karar bekliyor):** Pozitifle bağlı kontroller ayrılmadı. Kontrol için hangi tarihe kadarki verinin ve hangi bağların kullanılacağı yöntemde yazılı değil.
+6. **G4b (Kadircan onayladı, 2026-12-31):** Referansı F'den önce olan üye yalnızca ayardadır. Referansı [F, F+28] içinde olan üye 2026-11-16 kararına göre kilitli teste girer. Aynı üye eşikte kullanılmaz.
+7. **Uygulanmayan kural (Kadircan'ın kararı, 2026-12-31):** Pozitifle bağlı kontroller ayrılmaz ve raporda "uygulanmadı" diye yazılır. Kontrol için hangi tarihe kadarki verinin ve hangi bağların kullanılacağı yöntemde yazılı değildi. Bedeli: Bağlı bir kontrol alarm verirse yanlış alarm sayılır, oran biraz yüksek çıkabilir.
 
 **Sınırlar:** Özet, sinyal kodunun değiştiğini göstermez, onu commit gösterir. Kesimden önceki bir satır silinir ya da eski tarihle elle eklenirse özet tutmaz ve kilitli test durur. F günü veritabanı yedeğinin SHA-256'sı da saklanır.
