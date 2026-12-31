@@ -183,6 +183,60 @@ docker compose --profile tools run --rm tools net-describe --config src/Fraud.Ev
 Her kurma bir taahhüt üretir: gizli açıklama `data/private/commitments/`, açık dosya `docs/evaluation/commitments/`
 (commit edilir). Kontrol üyelerinin DNS'i haftalık, cumartesi ve pazara karışık bölünür (`Collection__ControlDnsDays`).
 
+## Dondurma ve kilitli test
+
+Bu komutlar ağa istek atmaz ve veritabanını yalnızca okur. **Sıra önemlidir.** `<yapılandırma>`, depo köküne göre yoldur ve
+kilitli testten önce commit edilmiş olmalıdır. Bu klasörden (`deploy/linux`):
+
+```bash
+# 1) Taban oran ölçülebilir mi? Yalnızca dataCutoff ister. Oran, kural özetine girdiği için eşikten ÖNCE çalışır.
+docker compose --profile tools run --rm tools base-rate-check --config <yapılandırma>
+# 2) Dondurulacak eşik ve özetler. Test sonucu basmaz. Dört değeri "frozen" alanına yazın ve commit edin.
+docker compose --profile tools run --rm tools eval-threshold --config <yapılandırma>
+# 3) Geçmiş veri testi. TEST SONUCU BASAR: yalnızca dondurma commit'inden sonra, bir kez.
+docker compose --profile tools run --rm tools eval-run --mode Historical --config <yapılandırma>
+```
+
+`tools` servisi bu üçüne yeter. Kilitli test için yetmez: Kilitli test geçici bir git çalışma ağacı açar ve kilit kaydını
+`.git` içine yazar, `tools` ise depoyu salt okunur görür ("Geçici worktree açılamadı", hak harcanmaz). Bunun için ayrı
+`locked` servisi vardır. Aynı imajı ve aynı sıkılaştırmayı kullanır. Farkları:
+
+- `.git` içinde yalnızca `worktrees` ve `fraud-lab` klasörleri yazılabilir. Kaynak kod, commit'ler, git ayarı ve
+  `data/private` salt okunurdur.
+- İnternet yoktur, yalnızca veritabanı ağı vardır. NuGet paketleri `tools`'un doldurduğu birimden salt okunur gelir. Bu
+  yüzden aynı commit'te önce bir `tools` komutu çalışmış olmalıdır.
+
+**Prova (dondurma commit'inden hemen sonra, hak harcamaz).** F+28 dolmadan komut denetimleri yapar ve kilitten önce durur:
+
+```bash
+git -C ../.. status --short                             # boş olmalı
+mkdir -p ../../.git/worktrees ../../.git/fraud-lab      # her seferinde: git boş worktrees klasörünü silebilir
+docker compose --profile locked build locked
+docker compose --profile locked run --rm locked eval-run --mode Locked --config <yapılandırma> --commit "$(git rev-parse HEAD)"
+# Beklenen son satır: "Test başlamadı (kilit alınmadı): kilitli testin penceresi ... anında bitiyor, daha dolmadı."
+ls -A ../../.git/fraud-lab                              # boş olmalı
+```
+
+F+28 geçtikten sonra aynı komut testi **çalıştırır**; prova diye bir daha çalıştırmayın.
+
+**Kilitli test (F+28'den sonra, bir kez).** Önce `./backup.sh`. Depo dondurma commit'inde ve temiz olmalı. Çıktı dosyaya da
+yazılır: Konteyner silinir, pencere kapanırsa sonuç kaybolmasın.
+
+```bash
+set -o pipefail
+mkdir -p ../../.git/worktrees ../../.git/fraud-lab ../../data/private/evaluation
+docker compose --profile locked run --rm locked eval-run --mode Locked --config <yapılandırma> --commit "$(git rev-parse HEAD)" \
+  2>&1 | tee -a ../../data/private/evaluation/kilitli-test.txt
+```
+
+- Kilit kaydı konakta kalır: `.git/fraud-lab/locked-run.json`. Silmeyin. İkinci çalıştırma reddedilir.
+- Komutun bastığı "ZORUNLU ADIM" satırları konakta, depo kökünde çalıştırılır (konteynerde internet yoktur). Yoldaki
+  `/repo/` yerine depo kökü yazılır.
+- Bu komutlar çalışırken başka bir `tools` komutu çalıştırmayın: İki servis aynı derleme birimini kullanır. Süren bir kontrol
+  kurulumu varsa önce bitmesini bekleyin.
+- Paket birimi boşken ilk `tools` derlemesi `No space left on device` (NU1900) ile durabilir. Aynı komutu bir kez daha
+  çalıştırın.
+
 ## SPK bülten toplayıcısı (2026-12-25)
 
 Toplayıcı **etiket yazmaz**. Bülteni indirir, aday dosyası üretir; insan onaylar; mevcut içe aktarıcı yükler. Tasarım:

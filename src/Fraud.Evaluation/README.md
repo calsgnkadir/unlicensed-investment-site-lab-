@@ -69,6 +69,7 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
 dotnet run --project src/Fraud.Collectors -- eval-threshold --config <dosya>
 ```
 
+- Önce `base-rate-check --config <dosya>` çalışır: taban oranın yöntemdeki gibi ölçülüp ölçülemeyeceğini söyler, oran hesaplamaz. Taban oran kural özetine girer, o yüzden eşikten önce kesinleşir.
 - Yapılandırmada `freezeDate`, `dataCutoff` (F'den önce) ve `signal.domesticBrandsSha256` dolu olmalı.
 - Komut yalnızca ayar birimlerini puanlar. Test sonucu basmaz, kilide dokunmaz.
 - Bastığı dört değer `frozen` alanına yazılır: `threshold`, `rulesSha256`, `tuningInputsSha256`, `otherInputsSha256`.

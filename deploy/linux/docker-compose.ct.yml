@@ -208,8 +208,8 @@ services:
   # dosyasından okunur; depo bağlaması salt okunur olduğu için token da salt okunur. Ayrı bir dosya bağlaması bilerek yok:
   # Dosya yokken Docker konakta onun yerine kök sahipli bir KLASÖR açardı. Dış ağ yalnızca kodun izin listesindeki
   # ana bilgisayarlar için (bddk.org.tr, tranco-list.eu, api.cloudflare.com, crt.sh, spk.gov.tr); bağlantı anında denetlenir.
-  # Sınır: Depo salt okunur olduğu için kilitli test (git worktree) bu serviste çalışmaz.
-  tools:
+  # Sınır: Depo salt okunur olduğu için kilitli test (git worktree) bu serviste çalışmaz; onun için aşağıdaki "locked" var.
+  tools: &tools
     profiles: ["tools"]
     build:
       context: ./tools
@@ -247,6 +247,41 @@ services:
     cpus: 2.0
     mem_limit: 2g
     pids_limit: 512
+
+  # Kilitli test servisi: tools ile aynı imaj ve aynı sıkılaştırma. Yalnızca "--profile locked" ile çalışır (README: Kilitli test).
+  # Farkları:
+  #   1. .git içinde YALNIZCA iki klasör yazılabilir: worktrees (geçici temiz çalışma ağacının kaydı) ve fraud-lab (kilit kaydı,
+  #      konakta kalıcı). Kaynak kod, commit'ler, git ayarı ve data/private salt okunur kalır.
+  #   2. İnternet yok: egress ağı verilmez. Paketler tools servisinin doldurduğu birimden okunur, birim de salt okunurdur.
+  # İki klasör konakta önceden olmalı. create_host_path: false olmasaydı Docker eksik klasörü root sahipliğiyle açardı.
+  locked:
+    <<: *tools
+    profiles: ["locked"]
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__FraudDb: "Host=db;Port=5432;Database=fraud_lab;Username=fraud_lab;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable"
+      Database__MigrateOnStartup: "false"
+      # MSBuild ortam değişkenlerini özellik olarak okur. Kilit dosyasındaki sürümler dışında paket kabul edilmez.
+      RestoreLockedMode: "true"
+      # NuGet zafiyet listesi internetten okunur. Burada internet yok; uyarı hata sayıldığı için derleme dururdu.
+      # Aynı sürümler tools servisinde ve CI'da denetimli derlenir.
+      NuGetAudit: "false"
+    volumes:
+      - ../..:/repo:ro
+      - type: bind
+        source: ../../.git/worktrees
+        target: /repo/.git/worktrees
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../.git/fraud-lab
+        target: /repo/.git/fraud-lab
+        bind:
+          create_host_path: false
+      - tools_nuget:/nuget:ro
+      - tools_build:/build
+    networks:
+      - backend
 
 networks:
   # İç ağ: Dışarıya çıkışı yok. Veritabanı yalnızca burada.
