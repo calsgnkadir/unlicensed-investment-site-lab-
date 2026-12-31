@@ -120,7 +120,8 @@ public sealed record EvaluationReport(
             var hideDerived = IsSmallCell(s.FalseAlarms) || IsSmallCell(Recall);
             sb.Append("; örneklem içi precision=").Append(hideDerived ? "-" : Number(s.SamplePrecision))
                 .Append("; π=").Append(BaseRate.ToString(CultureInfo.InvariantCulture)).Append(" ile precision=")
-                .Append(hideDerived ? "-" : Number(s.AdjustedPrecision));
+                // DECISIONS 2027-01-01 madde 8: sınır her değerin yanında yazar, yalnızca dipnotta değil.
+                .Append(hideDerived ? "-" : Number(s.AdjustedPrecision) + " (π varsayım, ölçülmedi; iyimser olabilir)");
             if (!hideDerived && s.ExpectedDailyFalseAlarms is { } daily)
             {
                 sb.Append("; beklenen günlük yanlış alarm=").Append(daily.ToString("0.0", CultureInfo.InvariantCulture));
@@ -136,7 +137,7 @@ public sealed record EvaluationReport(
         sb.AppendLine("Notlar:");
         sb.AppendLine("  - Aralıklar: %95 yüzdelik bootstrap, " + BootstrapIterations + " tekrar, küme ve bülten düzeyinde.");
         sb.AppendLine("  - 10'dan az birimde oran verilmez, yalnızca ham sayı; 5'ten küçük sayılar '<5' yazılır.");
-        sb.AppendLine("  - π (taban oran) ÖLÇÜLMEDİ, varsayımdır. Precision 'SPK etiketine göre'dir.");
+        sb.AppendLine("  - π (taban oran) ÖLÇÜLMEDİ, varsayımdır. Yöntemde yalnızca adında anahtar kelime geçen yeni siteler için düşünülmüştür; bütün yeni siteler için gerçek oran büyük olasılıkla daha düşüktür, precision iyimser olabilir. Precision 'SPK etiketine göre'dir.");
         sb.AppendLine("  - Etiket 'SPK erişim engeli listesinde' demektir, 'dolandırıcı' demek değildir.");
         sb.AppendLine("  - Erken uyarı: SPK karar tarihi ilk tespit tarihi değildir.");
         if (Mode == EvaluationMode.Historical)

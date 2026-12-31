@@ -45,10 +45,10 @@ public static class BaseRateCheckCommand
     /// <summary>Yöntem 8.2: "Güvenilir tahmin yalnızca en az 380+ gün önceki aylar için yapılabilir."</summary>
     public const int MaturityDays = 380;
 
-    /// <summary>ÖNERİ, onay bekliyor: Yöntem ay ay hesap ister, o yüzden olgun pencere en az bir ay (30 gün) olmalı.</summary>
+    /// <summary>DECISIONS 2027-01-01: Yöntem ay ay hesap ister, o yüzden olgun pencere en az bir ay (30 gün) olmalı.</summary>
     public const int MinMatureDays = 30;
 
-    /// <summary>ÖNERİ, onay bekliyor: 10'dan az birimde oran verilmez (DECISIONS 2026-11-16); payda da aynı sınır.</summary>
+    /// <summary>DECISIONS 2027-01-01: 10'dan az birimde oran verilmez (2026-11-16 kararı); payda da aynı sınır.</summary>
     public const int MinPositives = 10;
 
     /// <summary>crt.sh'te iki istek arası (saniye). Yalnızca "eksik tarihleri sormak kaç gün sürer" satırı için.</summary>

@@ -414,9 +414,11 @@ Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Yeni komut gerç
 
 Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Örneklemin toplam büyüklüğü (yaklaşık 2,8 milyon ad) ve akışın Kasım 2026'da başladığı önceden biliniyordu. Komut gerçek veride henüz çalıştırılmadı.
 
-1. **Yeterlilik kuralı (öneri, Kadircan'ın onayı bekleniyor):** Taban oran ancak üç koşul birlikte sağlanırsa ölçülmüş sayılır: (a) akışın en az 30 günü, veri kesiminden 380 günden daha eski; (b) her örnek adının ilk sertifika tarihi biliniyor; (c) bu eski dönemde en az 10 pozitif var.
+1. **Yeterlilik kuralı (Kadircan onayladı, 2027-01-01, komut çalışmadan önce):** Taban oran ancak üç koşul birlikte sağlanırsa ölçülmüş sayılır: (a) akışın en az 30 günü, veri kesiminden 380 günden daha eski; (b) her örnek adının ilk sertifika tarihi biliniyor; (c) bu eski dönemde en az 10 pozitif var.
 2. **Beklenen sonuç:** Koşul (a) bugün sağlanamaz, çünkü akış Kasım 2026'da başladı. 2026-12-31 kararına göre taban oran 0,001 kalır ve raporda "varsayım, ölçülmedi" yazılır.
 3. **Neden kısa yol kullanılmadı:** Örneklemdeki `first_not_before`, sitenin ilk sertifikası değil, bizim gördüğümüz ilk sertifikadır. Eski bir site sertifikasını yenileyince yeni görünür. Gerçek tarihi sormak 2,8 milyon ad için yaklaşık 486 gün sürer.
 4. **Komut:** `base-rate-check` yalnızca sayıları ve kuralın sonucunu basar, oran hesaplamaz. Eşikten önce çalışır, çünkü taban oran kural özetine girer.
 5. **Kilitli testin ortamı:** Ayrı `locked` servisi. İnterneti yoktur. Depo salt okunurdur, `.git` içinde yalnızca `worktrees` ve `fraud-lab` yazılabilir. Hiçbir kilitli test denetimi gevşetilmedi. Uydurma veriyle uçtan uca denendi, Ubuntu'da henüz denenmedi.
 6. **Prova:** Dondurma commit'inden hemen sonra aynı komut bir kez çalıştırılır. F+28 dolmadığı için kilitten önce durur ve hak harcamaz.
+7. **Günlük alarm (Kadircan'ın kararı):** `dailyNewDomains` boş kalır. Rapor günlük alarm sayısı vermez, yalnızca yanlış alarm oranını verir.
+8. **0,001'in sınırı (Kadircan'ın kararı):** Bu değer yöntemde "adında anahtar kelime geçen yeni siteler" için düşünülmüştü. Bütün yeni siteler için gerçek oran büyük olasılıkla daha düşüktür. Rastgele kontrol grubuyla (G4) hesaplanan precision bu yüzden iyimser olabilir. Bu not her precision değerinin yanında yazılır.
