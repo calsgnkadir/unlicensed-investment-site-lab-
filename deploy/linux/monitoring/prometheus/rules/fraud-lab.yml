@@ -68,8 +68,9 @@ groups:
           summary: "CT gecikmesi büyüyor (log: {{ $labels.log }})"
           description: "Bant genişliği veya log sunucusu yetişmiyor olabilir. README: CT_MIN_REQUEST_INTERVAL."
 
-      # Günlük DNS turu 26 saattir başarılı (Completed veya Partial) bitmedi. Tur 24 saatte bir ve ~1 saat sürer;
-      # 2 saatlik pay var.
+      # Günlük DNS turu 26 saattir başarılı (Completed veya Partial) bitmedi. Sürekli açık makinede tur her UTC günü başında
+      # (03:00 TR) başlar ve ~1-2 saat sürer. "Son başarı" zamanı süreç açılırken veritabanından doldurulur; yeniden başlatma
+      # uyarıyı silmez. "for: 3h": Makine uzun süre kapalı kaldıysa önce açılıştaki tur bitebilsin, her açılışta uyarı çıkmasın.
       - alert: NetworkCollectionStale
         expr: |
           (time() - max(fraud_collection_last_success_timestamp_seconds{source="Dns"}) > 93600)
@@ -78,17 +79,31 @@ groups:
             absent_over_time(fraud_collection_last_success_timestamp_seconds{source="Dns"}[26h]) == 1
             and on () (time() - process_start_time_seconds{job="prometheus"} > 93600)
           )
-        for: 5m
+        for: 3h
         labels:
           severity: warning
         annotations:
           summary: "26 saattir başarılı DNS turu yok"
           description: "Kontrol: docker compose logs --tail 100 network. Yol başına sonuçlar panelde."
 
-      # Son DNS turunda, yol başına, ölçüm altyapısı hatası payı %20'den fazla.
+      # Bekleyen bir DNS turu 2 saattir ağ ön kontrolünü geçemiyor: En az bir çözücü yolu bu ağda cevap vermiyor. Tur
+      # başlamaz ve satır yazılmaz. 2 saat: Kısa süre başka bir ağda olmak uyarı üretmesin, gün bitmeden de haber versin.
+      # last_over_time: Toplayıcı yeniden başlarken gösterge kısa süre yok olur; bu boşluk 2 saatlik sayacı sıfırlamasın.
+      # Uyarı konum hakkında bir şey söylemez; ön kontrol yalnızca erişilebilirliğe bakar.
+      - alert: DnsRoundBlocked
+        expr: last_over_time(fraud_dns_round_blocked[30m]) == 1
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "DNS turu 2 saattir ağ ön kontrolünü geçemiyor"
+          description: "Bu ağ bir DNS yolunu engelliyor olabilir (panelde 'Ağ ön kontrolü'). Ölçüm yapılmıyor; olağan ağa dönünce kendiliğinden başlar."
+
+      # Son ölçüm gününde, yol başına, ölçüm altyapısı hatası payı %20'den fazla.
+      # Sayım dns_snapshots tablosundan gelir: yeniden başlatma silmez, aynı gün başarılı olan yeniden deneme payı düşürür.
       # SERVFAIL ve NXDOMAIN bu paya GİRMEZ: Çözücü cevap verdi; engellenen ve terk edilen alan adlarında olağandır
       # (hedef kümenin özelliği, bizim ağımızın arızası değil). Yalnızca "error" sınıfı sayılır: zaman aşımı, bağlantı
-      # hatası, bozuk paket, REFUSED, DoH HTTP hatası. En az 20 sorgu yoksa (tur çoğunlukla önbellekten geçtiyse) uyarı yok.
+      # hatası, bozuk paket, REFUSED, DoH HTTP hatası. En az 20 sorgu yoksa (gün yeni başladıysa) uyarı yok.
       - alert: DnsErrorRateHigh
         expr: |
           (
@@ -100,7 +115,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Son DNS turunda {{ $labels.transport }} yolunda hata payı {{ $value | humanizePercentage }}"
+          summary: "Son DNS ölçüm gününde {{ $labels.transport }} yolunda hata payı {{ $value | humanizePercentage }}"
           description: "UDP/TCP'de yüksek hata servis sağlayıcının 53 portunu engellediğini gösterebilir. Ayrıntı: dns-compare."
 
       # Beklenen listede olmayan bir dinleyici 2 dakikadır açık (kısa ömürlü soketler bu sürede kapanır).
@@ -131,8 +146,7 @@ groups:
 
       # Veri tazeliği (THREAT_MODEL M4b): Toplayıcı "başarılı" görünse de tabloya yeni satır gelmiyor olabilir.
       # ct_candidates: 2027h1 günde ~23 milyon kayıt, adaylar saatte onlarca; 2 saat yeni aday yoksa akış bozuk.
-      # dns_snapshots: Tur 24 saatte bir; 26 saat (NetworkCollectionStale ile aynı pay). DNS önbelleği (20 saat)
-      #   taze ölçümü atlarsa satır yazılmaz; 26 saat bu süreyi de kapsar.
+      # dns_snapshots: Her UTC günü yeni satır gelir; 26 saat (NetworkCollectionStale ile aynı pay).
       # Diğer tablolar (official_actions elle yüklenir, ip_asn/port_snapshots IP başına 7 günde bir) için eşik yok;
       #   değerleri panelde görünür.
       # absent_over_time kolları (THREAT_MODEL M6): Tablo boşsa (sorgu NULL) veya tazelik ölçümü durursa (ct-follow

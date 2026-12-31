@@ -123,7 +123,7 @@ başına bir kez. Kaynak kilidi sayesinde aynı anda ikinci bir crt.sh süreci �
 ayrı ayrı). `network` crt.sh kilidini yalnızca kendi crt.sh turu sürerken tutar. Kontrol kurulumu (`control-build-g3`,
 `control-build-g4b`, `control-g3a-trial`) bu kilidi bekler: Varsayılan en çok 6 saat, dakikada bir dener, 15 dakikada bir
 "hâlâ bekleniyor" yazar. Süre `--lock-wait-minutes <0-1440>` ile değişir (0 = beklemez). Süre dolarsa hiç sorgu atmadan
-75 koduyla çıkar. Kurulum sürerken `network`'ün crt.sh turu "kilitli" diye atlanır (ertesi gün yeniden dener); DNS,
+75 koduyla çıkar. Kurulum sürerken `network`'ün crt.sh turu "kilitli" diye atlanır (24 saat sonra yeniden dener); DNS,
 RIPEstat, InternetDB ve Wayback turları normal sürer.
 
 **Pozitifleri bu makinede bir kez yeniden toplamak** (ana veritabanı Ubuntu, kurulum belgesi 3.2). `network` çalışırken
@@ -231,7 +231,29 @@ yüklenirse yeni kayıt eklenmez. Elle düzenlediğiniz dosyanın üstüne topla
 
 ## Günlük ağ kaydı (`network` servisi)
 
-`network` servisi `worker` komutunu şu sırayla çalıştırır, sonra 24 saat bekler:
+`network` servisi `worker` komutunu çalıştırır. İki bağımsız döngü vardır (2026-12-31): biri aşağıdaki üç kaynak için,
+biri crt.sh ve Wayback için. İkincisi gece boyu sürse de DNS'i bekletmez (2026-12-27'de bir gün böyle kaçmıştı).
+
+**DNS ne zaman çalışır:** Servis 5 dakikada bir uyanır ve veritabanına bakar. Bugün sorulması gereken bir alan adı varsa
+tur başlar. Bilgisayar uyusa da kapansa da açık olduğu her gün DNS ölçülür.
+
+- Resmi listedeki alan adları **UTC günü** başına bir kez cevap alır (`measured_on` UTC günüdür). Yeni gün 03:00'te
+  (Türkiye saati) başlar.
+- Kontrol üyeleri haftada bir, kendi **Türkiye gününde** sorulur; 00:00'dan itibaren sıraları gelir. O gün cevap alan üye
+  03:00'te yeniden sorulmaz.
+- Hiç cevap alamayan alan adı günde en çok 3 kez, en az 2 saat arayla denenir (yeniden başlatma bu sayımı sıfırlamaz).
+- Aynı gün ikinci denemede satır yalnızca daha bilgili bir sonuçla değişir: cevap yok < çözücünün hata cevabı (ör.
+  SERVFAIL) < bilinen cevap. Yerel bir zaman aşımı SERVFAIL satırını silemez.
+
+**Ağ ön kontrolü:** Her DNS turundan önce iki çözücü üç yoldan `example.com` ile denenir. Bir yol bile cevap getirmezse (5
+saniye sonra bir kez daha denenir) tur başlamaz, hiçbir alan adı sorulmaz ve satır yazılmaz; 30 dakika sonra yeniden
+denenir. Tur ortasında bir yol bir alan adının hiçbir sorusuna cevap getirmezse kontrol yinelenir; geçmezse o alan adının
+satırları atılır ve tur durur. Sertifika doğrulaması kapatılmaz, engelli ağı aşmaya çalışılmaz. **Sınır:** Bu kontrol
+yalnızca erişilebilirliğe bakar; konumun ev olduğunu kanıtlamaz. Engelsiz başka bir ağda (ör. telefon bağlantısı) tur yine
+çalışır ve satırlar `DNS_LOCATION` etiketiyle yazılır. Böyle bir ağda ölçüm istemiyorsanız `network`'ü durdurun
+(yeniden başlatan zamanlayıcı için aşağıdaki "Güvenlik ağı" notuna bakın).
+
+Kaynakların sırası:
 
 1. **DNS:** `official_actions` içindeki her alan adı, iki çözücüye üç yoldan (UDP, TCP, DoH) A, AAAA ve NS
    türünde sorulur. Alan adı başına 18 sorgu, bütün yollar için ortak sınır saniyede en fazla 1 paket.
@@ -260,7 +282,9 @@ docker compose -f docker-compose.ct.yml run --rm network dns-compare --day 2026-
 Elle toplama turu: Her ağ kaynağı (DNS, RIPEstat, InternetDB) PostgreSQL kilidiyle korunur; aynı kaynağı aynı anda
 tek süreç toplar. `network` servisi o kaynağı topluyorsa elle başlatılan komut hiç sorgu atmadan çıkar (çıkış kodu 75,
 "başka bir süreç tarafından toplanıyor"). Böylece çözücülere saniyede 1 paketten fazlası gitmez. Servisi durdurmanız
-gerekmez; 75 alırsanız `network`'ün o turu bitince yeniden çalıştırın (önbellek tekrar sorguyu önler):
+gerekmez; 75 alırsanız `network`'ün o turu bitince yeniden çalıştırın (günün kaydı ve önbellek tekrar sorguyu önler).
+`collect-dns` de ağ ön kontrolünden geçer: Bir yol cevap vermiyorsa hiçbir alan adı sormadan 69 koduyla çıkar. `--force true`
+ön kontrolü atlatmaz, yalnızca bugün sorulmuş alan adlarını da yeniden sorar:
 
 ```bash
 docker compose -f docker-compose.ct.yml run --rm network collect-dns
@@ -362,9 +386,10 @@ Kurallar: `monitoring/prometheus/rules/fraud-lab.yml`. Birim testleri: `monitori
 | `Watchdog` | Her zaman ateşlenir | Uyarı hattının çalıştığının kanıtı. `status.sh --check` görmezse 2 koduyla çıkar (Prometheus durmuş veya kurallar yüklenmemiş). Panelde ve listede ayrıca sayılmaz. |
 | `CtFollowerStalled` | Bir log için 15 dk hatasız tur yok; ya da log 15 dk'dır izleniyor ama bu süreçte hiç başarılı tur bitirmedi; ya da 15 dk hiç CT metriği yok | `ct-follow` sağlık kontrolüyle (heartbeat 900 sn) aynı eşik. İkinci kol: iki log açıkken birinin hiç tur bitirememesi (M4c). Üçüncü kol: süreç durunca. |
 | `CtLagGrowing` | Geride kalan > 2 milyon kayıt ve son 1 saatte artmış, ya da gecikme > 2 saat (15 dk sürerse) | 2027h1 saatte ~1 milyon kayıt üretir; 2 milyon ~2 saatlik iştir. Kesinti sonrası yetişirken de çıkar; bu doğrudur. |
-| `NetworkCollectionStale` | 26 saattir başarılı DNS turu yok | Tur 24 saatte bir, ~1 saat sürer; 2 saat pay. "Başarılı" = en az bir alan adı cevap aldı. Hiç hedefi olmayan tur (`NoTargets`, ör. `official_actions` boşaldı) başarı sayılmaz (M4a). |
+| `NetworkCollectionStale` | 26 saattir başarılı DNS turu yok (3 saat sürerse) | Sürekli açık makinede tur her UTC günü başında başlar, ~1-2 saat sürer. 3 saatlik bekleme, uzun kapalı kalan makinede açılıştaki turun bitmesi içindir. Son başarı zamanı açılışta veritabanından okunur. "Başarılı" = en az bir alan adı cevap aldı. Hiç hedefi olmayan tur (`NoTargets`, ör. `official_actions` boşaldı) başarı sayılmaz (M4a). |
 | `DataStale` | `ct_candidates` en yeni satırı > 2 saat, `dns_snapshots` > 26 saat; ya da aynı süre boyunca tazelik serisi hiç yok (tablo boş veya ölçüm durdu; Prometheus en az o kadar süredir açıksa) (10 dk sürerse) | Toplayıcı "başarılı" görünse de tabloya veri gelmiyor olabilir (M4b). 2027h1'de saatte onlarca aday gelir. Diğer tablolar için eşik yok (elle yüklenir veya haftalık); panelde görünür. |
-| `DnsErrorRateHigh` | Son turda bir yolda (Udp, Tcp, Doh) hata payı > %20, en az 20 sorgu | Aşağıda SERVFAIL notu. Yol başına bakılır: Servis sağlayıcı yalnızca UDP 53'ü engellerse toplam oran bunu gizlerdi. |
+| `DnsRoundBlocked` | Bekleyen DNS turu 2 saattir ağ ön kontrolünü geçemiyor | En az bir çözücü yolu bu ağda kapalı; ölçüm yapılmıyor. Kısa süre başka ağda olmak uyarı üretmez. Hangi yol: panelde "Ağ ön kontrolü". |
+| `DnsErrorRateHigh` | Son ölçüm gününde bir yolda (Udp, Tcp, Doh) hata payı > %20, en az 20 sorgu | Aşağıda SERVFAIL notu. Yol başına bakılır: Servis sağlayıcı yalnızca UDP 53'ü engellerse toplam oran bunu gizlerdi. Sayım `dns_snapshots`'tan gelir; yeniden başlatma uyarıyı silmez. |
 | `UnexpectedOpenPort` | Beklenen listede olmayan dinleyici 2 dk açık | Kısa ömürlü UDP istemci soketleri bu sürede kapanır. |
 | `PortAuditStale` | Port denetimi 5 dk sonuç üretmedi | Denetim 30 sn'de bir; 10 tur kaçmış demektir. |
 | `DiskLow` | Docker veri diskinde < 10 GB boş (10 dk) | `install.sh` 20 GB altında uyarır; veritabanı ve Prometheus bu diskte. |

@@ -126,6 +126,7 @@ public static class CollectorServiceCollectionExtensions
             sp.GetRequiredKeyedService<RequestPacer>(CollectionSource.Dns),
             sp.GetRequiredService<TimeProvider>(),
             dns.MaxRetries));
+        services.AddSingleton<DnsPreflight>();
         services.AddScoped<ISourceCollector, DnsCollector>();
 
         // RIPEstat ve InternetDB: kaynak başına hız sınırı, tek bağlantı, yalnızca kendi ana bilgisayarı.

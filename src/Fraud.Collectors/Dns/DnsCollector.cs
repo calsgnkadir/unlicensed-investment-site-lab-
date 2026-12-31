@@ -27,16 +27,19 @@ namespace Fraud.Collectors.Dns;
 /// </para>
 /// </remarks>
 /// <param name="metrics">İsteğe bağlı DNS metrikleri; <paramref name="collectionMetrics"/> tekrar denemeleri sayar.</param>
+/// <param name="preflight">İsteğe bağlı: Tur ortasında ağ değişti mi diye bakmak için (<see cref="NetworkLostAsync"/>).</param>
 public sealed class DnsCollector(
     IDnsQueryClient client,
     DnsOptions options,
     TimeProvider timeProvider,
     DnsMetrics? metrics = null,
-    CollectionMetrics? collectionMetrics = null) : ISourceCollector
+    CollectionMetrics? collectionMetrics = null,
+    DnsPreflight? preflight = null) : ISourceCollector
 {
     public CollectionSource Source => CollectionSource.Dns;
 
-    public TimeSpan CacheTtl => options.CacheTtl;
+    /// <summary>Kullanılmaz: DNS'te "bugün soruldu mu" kararı süreye değil takvim gününe bakar (<see cref="DnsDayPlan"/>).</summary>
+    public TimeSpan CacheTtl => TimeSpan.Zero;
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Bir sorgunun beklenmeyen hatası, alan adının diğer ölçümlerini kaybettirmemeli; hata satırı olarak yazılır.")]
@@ -112,6 +115,15 @@ public sealed class DnsCollector(
             }
         }
 
+        var attempts = snapshots.Sum(s => s.Attempts);
+        if (!cancelled && await NetworkLostAsync(snapshots, cancellationToken).ConfigureAwait(false))
+        {
+            // Tur ortasında ağ değişti. Bu alan adının cevapları da başka bir ağdan gelmiş olabilir; hiçbiri yazılmaz.
+            // Log satırı "Cancelled" olur: Tur durur, bu deneme günlük deneme hakkından düşmez.
+            snapshots.Clear();
+            cancelled = true;
+        }
+
         // İptal edilse bile o ana kadarki ölçümler ve log satırı yazılsın diye buradan sonra iptal belirteci kullanılmaz.
         var finishedAt = timeProvider.GetUtcNow();
         await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
@@ -122,11 +134,35 @@ public sealed class DnsCollector(
             stored += await InsertAsync(db, snapshot).ConfigureAwait(false);
         }
 
-        var entry = BuildLogEntry(target.DomainId, location, startedAt, finishedAt, snapshots, stored, cancelled);
+        var entry = BuildLogEntry(target.DomainId, location, startedAt, finishedAt, snapshots, attempts, stored, cancelled);
         db.CollectionLog.Add(entry);
         await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return entry;
+    }
+
+    /// <summary>
+    /// Ağ tur ortasında değişti mi? Bir yol bu alan adının hiçbir sorusuna çözücü cevabı getirmediyse ön kontrol yinelenir.
+    /// </summary>
+    /// <remarks>
+    /// Neden yol başına: Yalnızca bir çözücü engellendiğinde öbür yollar çalışmaya devam eder, yani "art arda N hata" hiç oluşmaz.
+    /// Hata alan adının kendisindense (ör. çözücü o ada geç cevap veriyor) ön kontrol geçer ve satırlar yazılır.
+    /// </remarks>
+    private async Task<bool> NetworkLostAsync(List<DnsSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        if (preflight is null || !snapshots.GroupBy(s => (s.Resolver, s.Transport)).Any(path => path.All(s => s.Rcode is null)))
+        {
+            return false;
+        }
+
+        try
+        {
+            return !await preflight.CheckAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return true; // kapanış sırasında kontrol bitmedi: emin olmadığımız satırı yazmayız
+        }
     }
 
     /// <summary>Sorgu sonucunu kayda çevirir; engel işaretini burada koyar.</summary>
@@ -158,9 +194,16 @@ public sealed class DnsCollector(
     }
 
     /// <summary>
-    /// Kaydı ekler. Aynı gün aynı soru zaten varsa: Önceki satır hataysa yenisiyle değiştirilir, değilse dokunulmaz.
-    /// Böylece aynı iş iki kez çalışınca veri çoğalmaz, ama sabah alınan hata öğleden sonraki başarılı ölçümü engellemez.
+    /// Kaydı ekler. Aynı gün aynı soru zaten varsa satır yalnızca daha bilgili bir sonuçla değişir; böylece aynı iş iki kez
+    /// çalışınca veri çoğalmaz, ama sabah alınan hata öğleden sonraki başarılı ölçümü engellemez.
     /// </summary>
+    /// <remarks>
+    /// <para>Üç basamak: (1) çözücüden cevap yok (zaman aşımı, ağ hatası; rcode boş), (2) çözücünün hata cevabı (ör. SERVFAIL;
+    /// rcode dolu), (3) bilinen cevap (kayıt var, kayıt yok, ad yok). Yalnızca üst basamak alt basamağın yerine geçer.</para>
+    /// <para>Neden: 2026-12-28'de 17 alan adının SERVFAIL satırı, sonraki denemenin yerel zaman aşımıyla silindi. SERVFAIL
+    /// çözücünün gerçek cevabıdır ve analizde kullanılır. Aynı basamakta (ör. SERVFAIL sonra REFUSED) günün ilk satırı kalır:
+    /// İkisi arasında "daha doğru" olan bilinmez, ilk gelen kuralı ise sonuca bakmaz.</para>
+    /// </remarks>
     /// <returns>Eklenen veya değiştirilen satır sayısı (0 ya da 1).</returns>
     private static Task<int> InsertAsync(FraudDbContext db, DnsSnapshot s)
     {
@@ -182,16 +225,16 @@ public sealed class DnsCollector(
                 truncated = EXCLUDED.truncated, latency_ms = EXCLUDED.latency_ms, attempts = EXCLUDED.attempts,
                 block_marker = EXCLUDED.block_marker
             WHERE dns_snapshots.outcome = 'Error'
+              AND (EXCLUDED.outcome <> 'Error' OR (dns_snapshots.rcode IS NULL AND EXCLUDED.rcode IS NOT NULL))
             """, CancellationToken.None);
     }
 
     private static CollectionLogEntry BuildLogEntry(
         long domainId, string location, DateTimeOffset startedAt, DateTimeOffset finishedAt,
-        List<DnsSnapshot> snapshots, int stored, bool cancelled)
+        List<DnsSnapshot> snapshots, int attempts, int stored, bool cancelled)
     {
         var answered = snapshots.Count(s => s.Outcome != DnsOutcome.Error);
         var failed = snapshots.Count - answered;
-        var attempts = snapshots.Sum(s => s.Attempts);
 
         CollectionOutcome outcome;
         CollectionErrorKind errorKind;

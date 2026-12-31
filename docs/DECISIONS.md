@@ -376,3 +376,22 @@ Kadircan verdi. Hiçbir sinyal, eşik ya da ağ sonucu görülmeden yazıldı. E
 - Kilitli test ve eşik, F tarihinde dondurulmuş kontrol üyeleriyle çalışır. F'den sonra eklenen üye bunları değiştiremez.
 - F'den önce görülen G4b üyeleri yalnızca ayar tarafındadır.
 - Pozitifle bağlı kontroller ana yanlış alarm oranına girmez, ayrı raporlanır.
+
+## 2026-12-31: DNS takvim gününe göre çalışır, ağ ön kontrolü eklendi, SERVFAIL satırı korunur
+
+**Karar (Kadircan onayladı):** DNS toplayıcısındaki üç hata düzeltildi. Sinyal kuralı, eşik ve ölçüm mantığı değişmedi.
+
+1. **Takvim:** DNS, RIPEstat ve InternetDB ayrı bir döngüde çalışır; crt.sh ve Wayback onları bekletmez. Servis 5 dakikada bir uyanır ve bugünün DNS'i bitmediyse tur başlatır. Pozitifler UTC günü başına bir kez cevap alır (`measured_on` UTC günüdür). Kontrol üyeleri haftada bir, kendi Türkiye gününde sorulur. Cevap alamayan alan adı günde en çok 3 kez, en az 2 saat arayla denenir. 12 saatten uzun süren tur bitirilir ve hedefler yeniden seçilir.
+2. **Satır değiştirme:** Aynı gün aynı soru için satır yalnızca daha bilgili bir sonuçla değişir: cevap yok < çözücünün hata cevabı (ör. SERVFAIL) < bilinen cevap. Aynı basamakta günün ilk satırı kalır.
+3. **Ağ ön kontrolü:** Her turdan önce iki çözücü üç yoldan `example.com` ile denenir. Bir yol bile cevap getirmezse tur başlamaz ve satır yazılmaz; 30 dakika sonra yeniden denenir. Tur ortasında ağ değişirse o alan adının satırları atılır ve tur durur. Sertifika doğrulaması kapatılmaz.
+
+**Neden:** Eski döngü bütün kaynaklar bittikten 24 saat sonra uyanıyordu. Geç biten bir cumartesi turu yüzünden 2026-12-27 pazar günü hiç DNS ölçülmedi ve pazarın kontrol üyeleri kaçtı. 2026-12-28'de 17 alan adı yeniden denenirken SERVFAIL satırlarının yerine yerel zaman aşımı yazıldı. Aynı gün bilgisayar 1.1.1.1'i engelleyen bir ağdaydı ve hatalar ev konumu etiketiyle kaydedildi.
+
+**Sınırlar:**
+
+- Ön kontrol yalnızca erişilebilirliğe bakar, konumun ev olduğunu kanıtlamaz. Engelsiz başka bir ağdaki ölçüm yine ev etiketiyle yazılır.
+- 2026-12-27'nin eksik günü ve 2026-12-28'de değişen satırlar geri gelmez.
+- Sürekli açık bir makinede kontrol üyeleri 00:00'da, pozitifler 03:00'te (TR) ayrı turlarda ölçülür. Kontrollerin `measured_on` günü bir önceki UTC günü olabilir.
+- Cevap alamayan alan adlarının günlük deneme sayısı arttı (en çok 3). İki grupta da aynı kural geçerlidir.
+
+**Reddedilen seçenekler:** 20 saatlik önbelleği kısaltmak (kayma sürerdi). Kontrol üyelerini 03:00'e kadar bekletmek (makine yalnızca 00:00-03:00 arasında açıksa üye o hafta kaçardı).

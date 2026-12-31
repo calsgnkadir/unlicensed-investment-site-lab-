@@ -63,7 +63,8 @@ using Microsoft.Extensions.Logging;
 //   (Ölçüm ve taahhüt komutları yalnızca toplu sayı basar; bkz. src/Fraud.Evaluation/README.md.)
 // Bağlantı metni: ConnectionStrings__FraudDb ortam değişkeni veya user-secrets.
 // Çıkış kodu: 0 = temiz, 2 = reddedilen/çakışan satır veya hatalı toplama var, 1 = hata, 64 = hatalı kullanım,
-//             75 = ağ kaynağını başka bir süreç topluyor (kilit alınamadı ya da bekleme süresi doldu, sorgu atılmadı).
+//             75 = ağ kaynağını başka bir süreç topluyor (kilit alınamadı ya da bekleme süresi doldu, sorgu atılmadı),
+//             69 = collect-dns ağ ön kontrolünü geçemedi (bir çözücü yolu cevap vermiyor; hiçbir alan adı sorulmadı).
 
 const string Usage =
     "Kullanım: Fraud.Collectors <import-official-actions [--file <yol>] | collect-crtsh [--force true] | " +
@@ -250,6 +251,12 @@ switch (command)
             // Aynı kaynağı başka bir süreç (ör. network servisi) topluyor; hiç sorgu atılmadı.
             await Console.Error.WriteLineAsync("Bu kaynak şu an başka bir süreç tarafından toplanıyor; sorgu atılmadı.").ConfigureAwait(false);
             return 75;
+        }
+
+        if (summary.PreflightBlocked)
+        {
+            await Console.Error.WriteLineAsync("Ağ ön kontrolü başarısız: En az bir DNS yolu cevap vermiyor. Hiçbir alan adı sorulmadı, satır yazılmadı.").ConfigureAwait(false);
+            return 69;
         }
 
         return summary.Failed == 0 && !summary.Cancelled ? 0 : 2;

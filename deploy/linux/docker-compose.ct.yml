@@ -12,8 +12,8 @@
 # Makine yeniden açılınca Docker, db, ct-follow ve network'ü kendisi başlatır; migrate tekrar çalışmaz (restart: "no").
 #
 # network: Günlük ağ kaydı (worker). Sırayla DNS (UDP, TCP, DoH; saniyede en fazla 1 paket), RIPEstat ve InternetDB.
-# Açılışta hemen bir tur yapar, sonra 24 saat bekler. Yeniden başlarsa önbellek tekrar sorguyu önler
-# (DNS 20 saat, RIPEstat ve InternetDB IP başına 7 gün), veri çoğalmaz.
+# 5 dakikada bir uyanır; bugünün DNS'i bitmediyse ağ ön kontrolünden sonra tur başlatır. crt.sh ve Wayback ayrı döngüdedir,
+# DNS'i bekletmez. Yeniden başlarsa günün kaydı ve önbellek (RIPEstat, InternetDB IP başına 7 gün) tekrar sorguyu önler.
 # ct-follow veritabanı hazır olmadan başlarsa turu hata sayar, bekler ve yeniden dener.
 #
 # İzleme (Hafta 5): ct-follow ve network, Prometheus metriklerini kendi konteynerlerinde 9464 portundan verir. Bu port
@@ -187,6 +187,7 @@ services:
       # Kontrol üyelerinin haftalık DNS günleri (Türkiye saatiyle). Üyeler iki güne karışık bölünür; pozitifler günlük.
       Collection__ControlDnsDays__0: Saturday
       Collection__ControlDnsDays__1: Sunday
+      # Yalnızca crt.sh ve Wayback: tur bittikten sonraki bekleme. DNS takvim gününe bakar.
       Worker__Interval: "1.00:00:00"
       # Metrikler: konteynerin içinde 9464 (yayımlanmaz).
       Metrics__Enabled: "true"

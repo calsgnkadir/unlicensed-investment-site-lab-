@@ -7,6 +7,7 @@ using Fraud.Domain.Collection;
 using Fraud.Domain.Network;
 using Fraud.Infrastructure.Fetching;
 using Fraud.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Fraud.Collectors.Network;
@@ -157,9 +158,11 @@ public sealed class IpCollectionRunner(
 /// (<see cref="NetworkSourceLock"/>) alınır; alınamazsa hiç sorgu atılmadan çıkılır.
 /// </remarks>
 /// <param name="metrics">İsteğe bağlı: tur sonucu, zamanı ve süresi.</param>
-/// <param name="dnsMetrics">İsteğe bağlı: DNS "son tur" göstergeleri ve UDP-DoH karşılaştırması.</param>
-/// <param name="dnsCompare">DNS turundan sonra karşılaştırmayı hesaplar (veritabanından, sorgu atmaz).</param>
+/// <param name="dnsMetrics">İsteğe bağlı: son ölçüm gününün DNS göstergeleri ve UDP-DoH karşılaştırması.</param>
+/// <param name="dnsCompare">DNS turundan sonra bu göstergeleri hesaplar (veritabanından, sorgu atmaz).</param>
 /// <param name="dnsOptions">Karşılaştırmanın konumu (<see cref="DnsOptions.Location"/>).</param>
+/// <param name="preflight">DNS turundan önceki ağ ön kontrolü (worker ve <c>collect-dns</c> için ortak). Testte boş olabilir.</param>
+/// <param name="db">Yalnızca <see cref="RestoreMetricsAsync"/> için.</param>
 public sealed class CollectionDispatcher(
     CollectionRunner domainRunner,
     IpCollectionRunner ipRunner,
@@ -168,8 +171,38 @@ public sealed class CollectionDispatcher(
     CollectionMetrics? metrics = null,
     DnsMetrics? dnsMetrics = null,
     DnsCompareReportBuilder? dnsCompare = null,
-    DnsOptions? dnsOptions = null)
+    DnsOptions? dnsOptions = null,
+    DnsPreflight? preflight = null,
+    FraudDbContext? db = null)
 {
+    /// <summary>
+    /// Süreç açılırken göstergeleri veritabanından doldurur: kaynak başına son başarı zamanı ve son ölçüm gününün DNS
+    /// sınıfları. Yeniden başlatma, süren bir uyarıyı silmesin.
+    /// </summary>
+    public async Task RestoreMetricsAsync(IReadOnlyCollection<CollectionSource> sources, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        if (db is not null && metrics is not null)
+        {
+            foreach (var source in sources)
+            {
+                var last = await db.CollectionLog
+                    .Where(l => l.Source == source && (l.Outcome == CollectionOutcome.Success || l.Outcome == CollectionOutcome.Empty))
+                    .MaxAsync(l => (DateTimeOffset?)l.FinishedAt, cancellationToken)
+                    .ConfigureAwait(false);
+                if (last is { } at)
+                {
+                    metrics.RestoreLastSuccess(source, at);
+                }
+            }
+        }
+
+        if (sources.Contains(CollectionSource.Dns))
+        {
+            await UpdateDnsDayMetricsAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async Task<CollectionRunSummary> RunAsync(CollectionSource source, bool force, CancellationToken cancellationToken)
     {
         metrics?.RunStarted(source);
@@ -208,23 +241,27 @@ public sealed class CollectionDispatcher(
                 return await ipRunner.RunAsync(source, force, held, cancellationToken).ConfigureAwait(false);
             }
 
-            dnsMetrics?.RunStarted();
+            // Kilit alındıktan sonra: Ön kontrolün sorguları da başka bir DNS süreciyle aynı anda gitmesin.
+            if (preflight is not null && !await preflight.CheckAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return new CollectionRunSummary(source, 0, 0, 0, 0, 0, 0, Cancelled: false) { PreflightBlocked = true };
+            }
+
             var summary = await domainRunner.RunAsync(source, force, held, cancellationToken).ConfigureAwait(false);
-            dnsMetrics?.RunFinished(summary.Cancelled);
-            await UpdateDnsComparisonAsync(summary, cancellationToken).ConfigureAwait(false);
+            await UpdateDnsDayMetricsAsync(cancellationToken).ConfigureAwait(false);
             return summary;
         }
     }
 
     /// <summary>
-    /// Son ölçüm gününün UDP-DoH karşılaştırmasını metriğe yazar (yalnızca sayılar). Veritabanını okur, sorgu atmaz.
+    /// Son ölçüm gününün sınıf sayımını ve UDP-DoH karşılaştırmasını metriğe yazar (yalnızca sayılar). Veritabanını okur, sorgu atmaz.
     /// Hata turu bozmasın diye yalnızca istisna türü loglanır.
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Metrik hesabı toplama turunun sonucunu değiştirmemeli; yalnızca istisna türü loglanır.")]
-    private async Task UpdateDnsComparisonAsync(CollectionRunSummary summary, CancellationToken cancellationToken)
+    private async Task UpdateDnsDayMetricsAsync(CancellationToken cancellationToken)
     {
-        if (dnsMetrics is null || dnsCompare is null || summary.Cancelled || string.IsNullOrWhiteSpace(dnsOptions?.Location))
+        if (dnsMetrics is null || dnsCompare is null || string.IsNullOrWhiteSpace(dnsOptions?.Location))
         {
             return;
         }
@@ -233,10 +270,11 @@ public sealed class CollectionDispatcher(
         {
             var report = await dnsCompare.BuildAsync(dnsOptions.Location, day: null, cancellationToken).ConfigureAwait(false);
             dnsMetrics.Comparison(report.Resolvers);
+            dnsMetrics.LastDay(report.Classes);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Kapanış: karşılaştırma bir sonraki turda hesaplanır.
+            // Kapanış: süreç açılınca yeniden hesaplanır.
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

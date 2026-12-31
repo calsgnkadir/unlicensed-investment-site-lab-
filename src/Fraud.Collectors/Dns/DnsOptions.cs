@@ -42,9 +42,6 @@ public sealed partial class DnsOptions
     /// <summary>Zaman aşımı ve ağ hatasında tekrar deneme sayısı (0 veya 1).</summary>
     public int MaxRetries { get; set; } = 1;
 
-    /// <summary>Bir alan adı bu süre içinde ölçüldüyse yeniden ölçülmez. Günlük tur için 20 saat.</summary>
-    public TimeSpan CacheTtl { get; set; } = TimeSpan.FromHours(20);
-
     public IReadOnlyList<string> EffectiveResolvers =>
         Resolvers.Count > 0 ? [.. Resolvers.Distinct(StringComparer.OrdinalIgnoreCase)] : ["cloudflare", "google"];
 

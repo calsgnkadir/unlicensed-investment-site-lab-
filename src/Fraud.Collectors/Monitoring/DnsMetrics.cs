@@ -11,11 +11,12 @@ namespace Fraud.Collectors.Monitoring;
 /// </summary>
 /// <remarks>
 /// <para>
-/// "Son tur" göstergeleri (<c>fraud_dns_last_run_*</c>): Sayaçlar süreç açıldığından beri birikir; uyarı ise son
-/// turun oranına bakmalı. Bu yüzden tur boyunca ayrı bir sayım tutulur ve tur iptal edilmeden bitince göstergelere
-/// kopyalanır. İptal edilen yarım tur önceki değeri değiştirmez.
+/// <c>fraud_dns_last_run_*</c> göstergeleri SON ÖLÇÜM GÜNÜNÜ anlatır ve bellekten değil <c>dns_snapshots</c>'tan hesaplanır
+/// (tur bitince ve süreç açılırken). Eskiden tur sayımı bellekteydi: 2026-12-28'de yeniden başlatma sayımı sildi ve uyarı,
+/// sorun sürerken kayboldu. Ayrıca aynı gün içindeki küçük yeniden deneme turu günün oranını artık ezmez. Metrik adı, eski
+/// panel ve kayıtlar bozulmasın diye aynı kaldı.
 /// </para>
-/// <para>Son tur sınıfları (<c>result</c> etiketi):</para>
+/// <para>Sınıflar (<c>result</c> etiketi):</para>
 /// <list type="bullet">
 /// <item><c>answer</c>: NOERROR (kayıtlı veya boş cevap).</item>
 /// <item><c>nxdomain</c>: Çözücü "ad yok" dedi. Gerçek bir cevaptır; kapatılmış sitelerde sık görülür.</item>
@@ -40,8 +41,9 @@ public sealed class DnsMetrics : IDisposable
     private readonly Counter<long> _blockMarkers;
     private readonly Histogram<double> _latency;
     private readonly Lock _gate = new();
-    private Dictionary<(DnsTransport, string), long> _current = [];
-    private Dictionary<(DnsTransport, string), long> _lastRun = [];
+    private IReadOnlyDictionary<(DnsTransport Transport, string Class), long> _lastDay = new Dictionary<(DnsTransport, string), long>();
+    private Dictionary<(string Resolver, DnsTransport Transport), bool> _paths = [];
+    private bool? _roundBlocked;
     private Dictionary<string, (int Compared, int Differing)> _mismatch = new(StringComparer.Ordinal);
 
     public DnsMetrics(IMeterFactory? meterFactory = null)
@@ -56,33 +58,45 @@ public sealed class DnsMetrics : IDisposable
             tags: null, advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = LatencyBuckets });
 
         _meter.CreateObservableGauge("fraud_dns_last_run_queries", ObserveLastRun, null,
-            "Son tamamlanan DNS turunda sorgu sayısı (yol ve sınıfa göre: answer, nxdomain, servfail, error)");
+            "Son ölçüm gününde (UTC) DNS sorgu sayısı (yol ve sınıfa göre: answer, nxdomain, servfail, error)");
         _meter.CreateObservableGauge("fraud_dns_last_run_udp_doh_compared_domains", () => ObserveMismatch(m => m.Compared), null,
             "Son ölçüm gününde, A/AAAA sorusunda hem UDP hem DoH cevabı olan alan adı sayısı (çözücü başına)");
         _meter.CreateObservableGauge("fraud_dns_last_run_udp_doh_mismatch_domains", () => ObserveMismatch(m => m.Differing), null,
             "Bunlardan UDP ve DoH cevabı farklı olanlar. Araya girme kanıtı değildir (yük dağıtımı da farklı IP döndürür).");
+        _meter.CreateObservableGauge("fraud_dns_round_blocked", ObserveBlocked, null,
+            "1: Bekleyen bir DNS turu ağ ön kontrolü yüzünden başlayamıyor. 0: engel yok. Ön kontrol yalnızca erişilebilirliğe bakar.");
+        _meter.CreateObservableGauge("fraud_dns_preflight_path_up", ObservePaths, null,
+            "Son ağ ön kontrolünde bu yoldan çözücü cevabı geldi mi (1/0). Tarafsız bir adla sorulur.");
     }
 
-    /// <summary>Yeni tur: tur sayımı sıfırlanır.</summary>
-    public void RunStarted()
+    /// <summary>Son ölçüm gününün sınıf sayımı (<see cref="DnsCompareReport.Classes"/>).</summary>
+    public void LastDay(IReadOnlyDictionary<(DnsTransport Transport, string Class), long> classes)
     {
+        ArgumentNullException.ThrowIfNull(classes);
         lock (_gate)
         {
-            _current = [];
+            _lastDay = classes;
         }
     }
 
-    /// <summary>Tur bitti. İptal edilmediyse tur sayımı "son tur" göstergelerine geçer.</summary>
-    public void RunFinished(bool cancelled)
+    /// <summary>Ağ ön kontrolünün sonucu: yol başına ayakta mı. Bir yol bile kapalıysa tur engellenmiştir.</summary>
+    public void Preflight(IEnumerable<(string Resolver, DnsTransport Transport, bool Up)> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var next = paths.ToDictionary(p => (p.Resolver, p.Transport), p => p.Up);
+        lock (_gate)
+        {
+            _paths = next;
+            _roundBlocked = next.ContainsValue(false);
+        }
+    }
+
+    /// <summary>Bekleyen tur engelli mi.</summary>
+    public void RoundBlocked(bool blocked)
     {
         lock (_gate)
         {
-            if (!cancelled)
-            {
-                _lastRun = _current;
-            }
-
-            _current = [];
+            _roundBlocked = blocked;
         }
     }
 
@@ -98,14 +112,6 @@ public sealed class DnsMetrics : IDisposable
         {
             _blockMarkers.Add(1, resolverTag, transportTag);
         }
-
-        if (Classify(result) is { } cls)
-        {
-            lock (_gate)
-            {
-                _current[(transport, cls)] = _current.GetValueOrDefault((transport, cls)) + 1;
-            }
-        }
     }
 
     /// <summary>Son ölçüm gününün UDP-DoH karşılaştırması (dns-compare ile aynı hesap).</summary>
@@ -119,19 +125,15 @@ public sealed class DnsMetrics : IDisposable
         }
     }
 
-    /// <summary>Son tur sınıfı; iptal edilen sorguda <c>null</c>. Kural sınıf açıklamasında.</summary>
-    public static string? Classify(DnsQueryResult result)
+    /// <summary>Bir satırın sınıfı; iptal edilen sorguda <c>null</c>. Kural sınıf açıklamasında.</summary>
+    public static string? Classify(DnsOutcome outcome, DnsErrorKind errorKind) => outcome switch
     {
-        ArgumentNullException.ThrowIfNull(result);
-        return result.Outcome switch
-        {
-            DnsOutcome.Success or DnsOutcome.Empty => "answer",
-            DnsOutcome.NxDomain => "nxdomain",
-            _ when result.ErrorKind == DnsErrorKind.Cancelled => null,
-            _ when result.ErrorKind == DnsErrorKind.ServerFailure => "servfail",
-            _ => "error",
-        };
-    }
+        DnsOutcome.Success or DnsOutcome.Empty => "answer",
+        DnsOutcome.NxDomain => "nxdomain",
+        _ when errorKind == DnsErrorKind.Cancelled => null,
+        _ when errorKind == DnsErrorKind.ServerFailure => "servfail",
+        _ => "error",
+    };
 
     public void Dispose()
     {
@@ -143,14 +145,35 @@ public sealed class DnsMetrics : IDisposable
 
     private IEnumerable<Measurement<long>> ObserveLastRun()
     {
-        Dictionary<(DnsTransport, string), long> snapshot;
+        IReadOnlyDictionary<(DnsTransport Transport, string Class), long> snapshot;
         lock (_gate)
         {
-            snapshot = _lastRun;
+            snapshot = _lastDay;
         }
 
         return snapshot.Select(kv => new Measurement<long>(
             kv.Value, MetricLabels.Tag("transport", kv.Key.Item1), MetricLabels.Tag("result", kv.Key.Item2)));
+    }
+
+    private IEnumerable<Measurement<int>> ObserveBlocked()
+    {
+        lock (_gate)
+        {
+            // Henüz bilinmiyorsa seri hiç yoktur; "0" yazmak "engel yok" anlamına gelirdi.
+            return _roundBlocked is { } blocked ? [new Measurement<int>(blocked ? 1 : 0)] : [];
+        }
+    }
+
+    private IEnumerable<Measurement<int>> ObservePaths()
+    {
+        Dictionary<(string Resolver, DnsTransport Transport), bool> snapshot;
+        lock (_gate)
+        {
+            snapshot = _paths;
+        }
+
+        return snapshot.Select(kv => new Measurement<int>(
+            kv.Value ? 1 : 0, MetricLabels.Tag("resolver", kv.Key.Resolver), MetricLabels.Tag("transport", kv.Key.Transport)));
     }
 
     private IEnumerable<Measurement<int>> ObserveMismatch(Func<(int Compared, int Differing), int> select)

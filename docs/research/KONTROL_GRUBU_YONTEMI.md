@@ -501,6 +501,7 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
 - 2026-12-31 (sinyal sonucu görülmeden):
   - **Pozitif sayısı:** 2026-12-26'da 2026/5 bülteni ayar dönemine eklendi (11 alan adı, `docs/DECISIONS.md`). Bölüm 10.1'deki 123 alan adı 134 oldu, test tarafındaki 48 değişmedi. Bölme kuralı aynı.
   - **G4b boyutu:** Dondurma 700'ü beklemez, 2026-W52 üyeleri girince yapılır (`docs/DECISIONS.md`, 2026-12-31).
+  - **DNS partisi (bölüm 1.5):** Kontrol üyeleri ve pozitifler aynı takvim gününde, ama birkaç saat arayla ayrı turlarda sorulabilir (`docs/DECISIONS.md`, 2026-12-31). "Aynı parti" bundan sonra "aynı gün, aynı çözücüler, aynı yollar" diye okunur. 2026-12-27'de pazar gününün kontrol üyeleri ölçülmedi.
   - **Günlük alarm (bölüm 8.2):** Yanlış alarm oranı yalnızca G4b'den alınır. G3'ten oran hesaplanmaz (2026-12-25, karar 4).
 
 - 2026-12-27 (hafta 2026-W51 kurulum sonucu, sinyal sonucu görülmeden):

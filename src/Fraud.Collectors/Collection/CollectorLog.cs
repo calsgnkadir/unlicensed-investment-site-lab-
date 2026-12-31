@@ -24,7 +24,7 @@ internal static partial class CollectorLog
         Message = "{Source} turu beklenmeyen hatayla durdu: {ExceptionType}")]
     public static partial void RunCrashed(ILogger logger, CollectionSource source, string exceptionType);
 
-    [LoggerMessage(EventId = 104, Level = LogLevel.Information, Message = "Sonraki toplama turu {Interval} sonra.")]
+    [LoggerMessage(EventId = 104, Level = LogLevel.Information, Message = "Sonraki crt.sh ve Wayback turu {Interval} sonra.")]
     public static partial void NextRun(ILogger logger, TimeSpan interval);
 
     [LoggerMessage(EventId = 105, Level = LogLevel.Warning,
@@ -34,4 +34,12 @@ internal static partial class CollectorLog
     [LoggerMessage(EventId = 106, Level = LogLevel.Warning,
         Message = "{Source} turu durduruldu: süreçler arası kilit kaybedildi (kilit bağlantısı koptu).")]
     public static partial void LockLost(ILogger logger, CollectionSource source);
+
+    [LoggerMessage(EventId = 107, Level = LogLevel.Warning,
+        Message = "DNS ağ ön kontrolü başarısız: {Failed}/{Total} yol cevap vermedi. Alan adı sorulmuyor, sonra yeniden denenecek.")]
+    public static partial void PreflightFailed(ILogger logger, int failed, int total);
+
+    [LoggerMessage(EventId = 108, Level = LogLevel.Warning,
+        Message = "{Source} turu çok uzun sürdü (ör. makine uykudaydı); hedefler yeniden seçilsin diye bitirildi.")]
+    public static partial void RoundTooOld(ILogger logger, CollectionSource source);
 }

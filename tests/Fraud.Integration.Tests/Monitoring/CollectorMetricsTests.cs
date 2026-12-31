@@ -183,25 +183,8 @@ public sealed class CollectorMetricsTests(PostgresFixture postgres) : IDisposabl
     }
 
     [Fact]
-    public void Cancelled_dns_run_keeps_the_previous_last_run_numbers()
-    {
-        using var dns = new DnsMetrics(_capture.Factory);
-        var timeout = new DnsQueryResult(DnsOutcome.Error, DnsErrorKind.Timeout, null, [], null, false, 1, TimeSpan.FromSeconds(5));
-        var cancelled = timeout with { ErrorKind = DnsErrorKind.Cancelled };
-
-        dns.RunStarted();
-        dns.Query("google", DnsTransport.Udp, timeout, blockMarker: false);
-        dns.RunFinished(cancelled: false);
-        dns.RunStarted();
-        dns.Query("google", DnsTransport.Udp, Ok("192.0.2.1"), blockMarker: false);
-        dns.Query("google", DnsTransport.Udp, cancelled, blockMarker: false);
-        dns.RunFinished(cancelled: true);
-        _capture.Observe();
-
-        Assert.Equal(1, _capture.Last("fraud_dns_last_run_queries", "transport=Udp", "result=error"));
-        Assert.Null(_capture.Last("fraud_dns_last_run_queries", "transport=Udp", "result=answer"));
-        Assert.Null(DnsMetrics.Classify(cancelled));
-    }
+    public void Cancelled_query_has_no_class() =>
+        Assert.Null(DnsMetrics.Classify(DnsOutcome.Error, DnsErrorKind.Cancelled));
 
     [Fact]
     public async Task Freshness_monitor_reports_newest_row_age_per_table_without_reading_names()

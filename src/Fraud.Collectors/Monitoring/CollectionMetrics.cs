@@ -21,6 +21,7 @@ namespace Fraud.Collectors.Monitoring;
 /// <item><c>Failed</c>: Hata var ve hiçbir hedef cevap almadı.</item>
 /// <item><c>Cancelled</c>: Süreç durdu ya da süreçler arası kilit kaybedildi.</item>
 /// <item><c>LockedOut</c>: Kaynağı başka bir süreç topluyordu; hiç sorgu atılmadı.</item>
+/// <item><c>PreflightBlocked</c>: DNS ağ ön kontrolü başarısız; hiçbir alan adı sorulmadı.</item>
 /// <item><c>Crashed</c>: Tur beklenmeyen istisnayla bitti.</item>
 /// </list>
 /// "Son başarılı tur" zamanı Completed ve Partial turlarda güncellenir: En az bir cevap alındıysa veri tazelendi demektir.
@@ -81,7 +82,7 @@ public sealed class CollectionMetrics : IDisposable
         ArgumentNullException.ThrowIfNull(summary);
         var outcome = Classify(summary);
         RecordRun(summary.Source, outcome);
-        if (outcome is "LockedOut")
+        if (outcome is "LockedOut" or "PreflightBlocked")
         {
             return;
         }
@@ -94,6 +95,19 @@ public sealed class CollectionMetrics : IDisposable
         Add(_newItems, summary.NewItems, source);
         Add(_groupTargets, summary.PositiveTargets, source, MetricLabels.Tag("group", "positive"));
         Add(_groupTargets, summary.ControlTargets, source, MetricLabels.Tag("group", "control"));
+    }
+
+    /// <summary>
+    /// Süreç açılırken "son başarı" zamanını veritabanındaki kayıttan doldurur. Bugünün DNS'i bittiyse yarına kadar yeni tur
+    /// olmaz; doldurulmasaydı yeniden başlatmadan sonra panel boş kalır, tazelik uyarısı da saymaya baştan başlardı.
+    /// </summary>
+    public void RestoreLastSuccess(CollectionSource source, DateTimeOffset at)
+    {
+        var g = _gauges.GetOrAdd(source, _ => new SourceGauges());
+        lock (g)
+        {
+            g.LastSuccess ??= at;
+        }
     }
 
     /// <summary>Tur istisnayla bitti.</summary>
@@ -122,6 +136,11 @@ public sealed class CollectionMetrics : IDisposable
         if (summary.LockedOut)
         {
             return "LockedOut";
+        }
+
+        if (summary.PreflightBlocked)
+        {
+            return "PreflightBlocked";
         }
 
         if (summary.Cancelled)
@@ -153,7 +172,7 @@ public sealed class CollectionMetrics : IDisposable
     private void RecordRun(CollectionSource source, string outcome)
     {
         _runs.Add(1, SourceTag(source), MetricLabels.Tag("outcome", outcome));
-        if (outcome is "LockedOut")
+        if (outcome is "LockedOut" or "PreflightBlocked")
         {
             return;
         }

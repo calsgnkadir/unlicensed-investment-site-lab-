@@ -120,7 +120,7 @@ tests:
               severity: warning
               transport: Udp
             exp_annotations:
-              summary: "Son DNS turunda Udp yolunda hata payı 25%"
+              summary: "Son DNS ölçüm gününde Udp yolunda hata payı 25%"
               description: "UDP/TCP'de yüksek hata servis sağlayıcının 53 portunu engellediğini gösterebilir. Ayrıntı: dns-compare."
 
   # Senaryo (M4c): İki log açık. sycamore2027h1 her dakika başarılı; sycamore2026h2 yeniden başlatmadan sonra hiç
@@ -252,3 +252,49 @@ tests:
             exp_annotations:
               summary: "ct_candidates tablosuna uzun süredir yeni satır gelmiyor (tablo boş veya tazelik ölçülmüyor)"
               description: "Toplayıcı çalışıyor görünse de veri gelmiyor olabilir. Panelde 'Veri tazeliği' satırı."
+
+  # Senaryo: DNS turu ağ ön kontrolüne takıldı. Kısa engel (90 dk) uyarı üretmez. 2 saati aşan engel üretir; aradaki
+  # yeniden başlatma boşluğu (5 dk seri yok) sayacı sıfırlamaz. Ağ düzelince uyarı kapanır.
+  - interval: 1m
+    input_series:
+      - series: 'fraud_dns_round_blocked{job="network",instance="network"}'
+        values: '1x90 0x30 1x60 _x5 1x80 0x30'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: DnsRoundBlocked
+        exp_alerts: []
+      - eval_time: 230m
+        alertname: DnsRoundBlocked
+        exp_alerts: []
+      - eval_time: 250m
+        alertname: DnsRoundBlocked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: network
+              instance: network
+            exp_annotations:
+              summary: "DNS turu 2 saattir ağ ön kontrolünü geçemiyor"
+              description: "Bu ağ bir DNS yolunu engelliyor olabilir (panelde 'Ağ ön kontrolü'). Ölçüm yapılmıyor; olağan ağa dönünce kendiliğinden başlar."
+      - eval_time: 290m
+        alertname: DnsRoundBlocked
+        exp_alerts: []
+
+  # Senaryo: Son başarılı DNS turu 0. dakikada. 26 saat dolunca uyarı hemen çıkmaz (açılıştaki tur bitebilsin); 3 saat daha
+  # tur bitmezse çıkar.
+  - interval: 5m
+    input_series:
+      - series: 'fraud_collection_last_success_timestamp_seconds{job="network",instance="network",source="Dns"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 28h
+        alertname: NetworkCollectionStale
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: NetworkCollectionStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "26 saattir başarılı DNS turu yok"
+              description: "Kontrol: docker compose logs --tail 100 network. Yol başına sonuçlar panelde."

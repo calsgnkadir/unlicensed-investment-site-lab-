@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Fraud.Collectors.Monitoring;
 using Fraud.Domain.Network;
 using Fraud.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -31,6 +32,10 @@ public sealed record TransportSummary(
 public sealed record DnsCompareReport(
     DateOnly? Day, string Location, IReadOnlyList<ResolverComparison> Resolvers, IReadOnlyList<TransportSummary> Transports)
 {
+    /// <summary>Günün satırları yol ve sınıfa göre (sınıflar: <see cref="DnsMetrics"/>). Yalnızca metrik için; metne yazılmaz.</summary>
+    public IReadOnlyDictionary<(DnsTransport Transport, string Class), long> Classes { get; init; } =
+        new Dictionary<(DnsTransport, string), long>();
+
     public string ToText()
     {
         var c = CultureInfo.InvariantCulture;
@@ -88,7 +93,7 @@ public sealed class DnsCompareReportBuilder(FraudDbContext db)
         var rows = await db.DnsSnapshots
             .AsNoTracking()
             .Where(s => s.Location == location && s.MeasuredOn == day)
-            .Select(s => new Row(s.DomainId, s.Resolver, s.Transport, s.QueryType, s.Outcome, s.Answers, s.BlockMarker, s.Truncated))
+            .Select(s => new Row(s.DomainId, s.Resolver, s.Transport, s.QueryType, s.Outcome, s.Answers, s.BlockMarker, s.Truncated, s.ErrorKind))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
@@ -106,7 +111,14 @@ public sealed class DnsCompareReportBuilder(FraudDbContext db)
                 g.Count(r => r.Truncated)))
             .ToList();
 
-        return new DnsCompareReport(day, location, resolvers, transports);
+        return new DnsCompareReport(day, location, resolvers, transports)
+        {
+            Classes = rows
+                .Select(r => (r.Transport, Class: DnsMetrics.Classify(r.Outcome, r.ErrorKind)))
+                .Where(x => x.Class is not null)
+                .GroupBy(x => (x.Transport, x.Class!))
+                .ToDictionary(g => g.Key, g => g.LongCount()),
+        };
     }
 
     private static ResolverComparison Compare(string resolver, List<Row> rows)
@@ -150,5 +162,5 @@ public sealed class DnsCompareReportBuilder(FraudDbContext db)
 
     private sealed record Row(
         long DomainId, string Resolver, DnsTransport Transport, string QueryType, DnsOutcome Outcome,
-        IReadOnlyList<DnsAnswer> Answers, bool BlockMarker, bool Truncated);
+        IReadOnlyList<DnsAnswer> Answers, bool BlockMarker, bool Truncated, DnsErrorKind ErrorKind);
 }

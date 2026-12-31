@@ -48,10 +48,12 @@ public sealed class WorkerOptions
 {
     public const string SectionName = "Worker";
 
-    /// <summary>İki toplama turu arasındaki bekleme.</summary>
+    /// <summary>
+    /// crt.sh ve Wayback turu bittikten sonraki bekleme. DNS bununla değil takvim günüyle başlar (<see cref="CollectionWorker"/>).
+    /// </summary>
     public TimeSpan Interval { get; set; } = TimeSpan.FromDays(1);
 
-    /// <summary>Her turda sırayla çalışan kaynaklar. Yapılandırmadan gelen değerler eklenir.</summary>
+    /// <summary>Toplanan kaynaklar. Yapılandırmadan gelen değerler eklenir.</summary>
     public IList<CollectionSource> Sources { get; } = [];
 
     public IReadOnlyList<CollectionSource> EffectiveSources =>

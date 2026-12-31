@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Fraud.Collectors.Dns;
 using Fraud.Collectors.Monitoring;
 using Fraud.Collectors.Network;
 using Fraud.Domain.Collection;
@@ -15,6 +16,9 @@ public sealed record CollectionRunSummary(
     /// <summary>Aynı kaynağı başka bir süreç topluyordu; bu tur hiç sorgu atmadan çıktı.</summary>
     public bool LockedOut { get; init; }
 
+    /// <summary>DNS ağ ön kontrolü başarısız: Hiçbir alan adı sorulmadı, hiçbir satır yazılmadı (<see cref="DnsPreflight"/>).</summary>
+    public bool PreflightBlocked { get; init; }
+
     /// <summary>Hedeflerin kaçı pozitif (official_actions). Yalnızca sayı.</summary>
     public int PositiveTargets { get; init; }
 
@@ -28,11 +32,11 @@ public sealed record CollectionRunSummary(
 /// <remarks>
 /// <para>Hedef kuralları (Değişiklik kaydı 2026-11-20):</para>
 /// <list type="bullet">
-/// <item>Pozitifler: Her kaynakta önceki gibi (<see cref="ISourceCollector.CacheTtl"/>; DNS günlük).</item>
+/// <item>Pozitifler: Her kaynakta önceki gibi (<see cref="ISourceCollector.CacheTtl"/>).</item>
 /// <item>Kontrol üyeleri, crt.sh ve Wayback: alan adı başına BİR KEZ (başarılı ya da kesin boş sonuç bir kez yeter).</item>
-/// <item>Kontrol üyeleri, DNS: haftalık; üye yalnızca kendi gününde sorulur (<see cref="Fraud.Collectors.Control.ControlDnsSchedule"/>).</item>
+/// <item>DNS: pozitifler günlük, kontrol üyeleri haftalık ve yalnızca kendi gününde. Kural <see cref="DnsDayPlan"/> içindedir.</item>
 /// </list>
-/// Önbellek: Bu kaynak bir alan adını <see cref="ISourceCollector.CacheTtl"/> içinde başarıyla ya da kesin boş
+/// Önbellek (DNS dışı): Bu kaynak bir alan adını <see cref="ISourceCollector.CacheTtl"/> içinde başarıyla ya da kesin boş
 /// sonuçla sorguladıysa o alan adı atlanır. Hata sonuçları önbelleğe girmez; sonraki turda yeniden denenir.
 /// İdempotentlik iki katmanlıdır: önbellek gereksiz isteği önler, tablolardaki tekil indeksler ise
 /// istek tekrarlansa bile (<c>force</c>) veri çoğalmasını önler.
@@ -45,6 +49,12 @@ public sealed class CollectionRunner(
     ILogger<CollectionRunner> logger,
     CollectionMetrics? metrics = null)
 {
+    /// <summary>
+    /// Bir DNS turunun en uzun süresi. Normal tur birkaç saattir; bu süre ancak makine tur ortasında uyuduysa dolar. O zaman
+    /// eldeki hedef listesi başka bir günündür (ör. cumartesinin kontrol üyeleri). Tur biter, worker listeyi yeniden seçer.
+    /// </summary>
+    public static readonly TimeSpan MaxDnsRoundAge = TimeSpan.FromHours(12);
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Bir alan adının beklenmeyen hatası turun geri kalanını durdurmamalı; yalnızca alan adı kimliği ve hata türü loglanır.")]
     public Task<CollectionRunSummary> RunAsync(CollectionSource source, bool force, CancellationToken cancellationToken) =>
@@ -62,32 +72,29 @@ public sealed class CollectionRunner(
             ?? throw new InvalidOperationException($"{source} için toplayıcı kayıtlı değil.");
 
         var now = timeProvider.GetUtcNow();
-        var positives = await NetworkTargetQuery.DomainsAsync(db, DomainSet.OfficialActions, cancellationToken).ConfigureAwait(false);
-        var positiveIds = positives.Select(p => p.DomainId).ToHashSet();
-        var controls = (await NetworkTargetQuery.DomainsAsync(db, DomainSet.ControlMembers, cancellationToken).ConfigureAwait(false))
-            .Where(c => !positiveIds.Contains(c.DomainId))
-            .ToList();
+        List<CollectionTarget> positives, controls;
+        HashSet<long> fresh;
         if (source == CollectionSource.Dns)
         {
-            // Kontrol DNS'i haftalık: Bugün Türkiye saatiyle bu üyenin günü değilse sorulmaz.
-            var today = DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(3)).DateTime);
-            controls = [.. controls.Where(c => Fraud.Collectors.Control.ControlDnsSchedule.IsDue(c.Host, today, options.EffectiveControlDnsDays))];
+            var plan = await DnsDayPlan.LoadAsync(db, now, options.EffectiveControlDnsDays, cancellationToken).ConfigureAwait(false);
+            (positives, controls, fresh) = (plan.Positives, plan.Controls, plan.Skipped);
+        }
+        else
+        {
+            positives = await NetworkTargetQuery.DomainsAsync(db, DomainSet.OfficialActions, cancellationToken).ConfigureAwait(false);
+            var positiveIds = positives.Select(p => p.DomainId).ToHashSet();
+            controls = (await NetworkTargetQuery.DomainsAsync(db, DomainSet.ControlMembers, cancellationToken).ConfigureAwait(false))
+                .Where(c => !positiveIds.Contains(c.DomainId))
+                .ToList();
+            fresh = await FreshAsync(source, now - collector.CacheTtl, controls, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (force)
+        {
+            fresh = [];
         }
 
         var targets = positives.Concat(controls).ToList();
-        var controlIds = controls.Select(c => c.DomainId).ToHashSet();
-
-        var fresh = new HashSet<long>();
-        if (!force)
-        {
-            fresh = await FreshDomainIdsAsync(source, now - collector.CacheTtl, cancellationToken).ConfigureAwait(false);
-            if (source != CollectionSource.Dns && controlIds.Count > 0)
-            {
-                // crt.sh ve Wayback: kontrol üyesi bir kez toplandıysa yeterli (geçmiş veri değişmez, istek boşa gitmesin).
-                var ever = await FreshDomainIdsAsync(source, DateTimeOffset.MinValue, cancellationToken).ConfigureAwait(false);
-                fresh.UnionWith(ever.Where(controlIds.Contains));
-            }
-        }
 
         CollectorLog.RunStarted(logger, source, targets.Count, fresh.Count);
 
@@ -104,6 +111,13 @@ public sealed class CollectionRunner(
 
             if (cancellationToken.IsCancellationRequested)
             {
+                cancelled = true;
+                break;
+            }
+
+            if (source == CollectionSource.Dns && timeProvider.GetUtcNow() - now > MaxDnsRoundAge)
+            {
+                CollectorLog.RoundTooOld(logger, source);
                 cancelled = true;
                 break;
             }
@@ -169,6 +183,23 @@ public sealed class CollectionRunner(
             PositiveTargets = positives.Count,
             ControlTargets = controls.Count,
         };
+    }
+
+    /// <summary>
+    /// crt.sh ve Wayback önbelleği. Kontrol üyesi bir kez toplandıysa yeterli (geçmiş veri değişmez, istek boşa gitmesin).
+    /// </summary>
+    private async Task<HashSet<long>> FreshAsync(
+        CollectionSource source, DateTimeOffset since, List<CollectionTarget> controls, CancellationToken cancellationToken)
+    {
+        var fresh = await FreshDomainIdsAsync(source, since, cancellationToken).ConfigureAwait(false);
+        if (controls.Count > 0)
+        {
+            var controlIds = controls.Select(c => c.DomainId).ToHashSet();
+            var ever = await FreshDomainIdsAsync(source, DateTimeOffset.MinValue, cancellationToken).ConfigureAwait(false);
+            fresh.UnionWith(ever.Where(controlIds.Contains));
+        }
+
+        return fresh;
     }
 
     private async Task<HashSet<long>> FreshDomainIdsAsync(CollectionSource source, DateTimeOffset since, CancellationToken cancellationToken)

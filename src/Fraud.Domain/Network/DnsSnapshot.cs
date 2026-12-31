@@ -104,7 +104,7 @@ public sealed class DnsSnapshot
 
     /// <summary>
     /// <see cref="QueriedAt"/>'in UTC günü. Aynı gün aynı soru ikinci kez sorulursa yeni satır açılmaz
-    /// (tekil indeks); yalnızca önceki satır hataysa yenisiyle değiştirilir.
+    /// (tekil indeks); satır yalnızca daha bilgili bir sonuçla değişir (cevap yok, çözücünün hata cevabı, bilinen cevap).
     /// </summary>
     public DateOnly MeasuredOn { get; private set; }
 

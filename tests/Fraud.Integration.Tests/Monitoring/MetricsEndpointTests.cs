@@ -88,10 +88,10 @@ public sealed partial class MetricsEndpointTests
         collection.TargetFailed(CollectionSource.Dns, CollectionErrorKind.Timeout);
         collection.Retried(CollectionSource.RipeStat, 2);
         collection.RunFinished(new CollectionRunSummary(CollectionSource.Dns, 3, 0, 2, 0, 1, 10, false));
-        dns.RunStarted();
         dns.Query("cloudflare", DnsTransport.Udp, Result(DnsOutcome.Success, DnsErrorKind.None), blockMarker: true);
         dns.Query("google", DnsTransport.Doh, Result(DnsOutcome.Error, DnsErrorKind.ServerFailure), blockMarker: false);
-        dns.RunFinished(cancelled: false);
+        dns.LastDay(new Dictionary<(DnsTransport, string), long> { [(DnsTransport.Udp, "answer")] = 1, [(DnsTransport.Doh, "servfail")] = 1 });
+        dns.Preflight([("cloudflare", DnsTransport.Udp, true), ("google", DnsTransport.Doh, false)]);
         dns.Comparison([new ResolverComparison("cloudflare", 10, 1, 10, 0)]);
         portAudit.Completed(
             ExpectedListeners.Compare([new Listener(ListenerProtocol.Tcp, IPAddress.Parse("192.0.2.10"), 8099)], []), 3, DateTimeOffset.UtcNow);
@@ -109,6 +109,9 @@ public sealed partial class MetricsEndpointTests
 
         Assert.Contains("fraud_ct_lag_entries{log=\"sycamore2027h1\"} 256", body, StringComparison.Ordinal);
         Assert.Contains("fraud_dns_last_run_queries{", body, StringComparison.Ordinal);
+        // Uyarı kuralı (DnsRoundBlocked) ve panel bu iki adı kullanır.
+        Assert.Contains("fraud_dns_round_blocked{} 1", body, StringComparison.Ordinal);
+        Assert.Contains("fraud_dns_preflight_path_up{", body, StringComparison.Ordinal);
         // Etiketsiz seriler "ad{} değer" biçiminde yazılır.
         Assert.Matches(@"(?m)^port_audit_unexpected_listeners(\{\})? 1$", body);
         Assert.Matches(@"(?m)^fraud_test_hostile_total(\{\})? 1$", body);

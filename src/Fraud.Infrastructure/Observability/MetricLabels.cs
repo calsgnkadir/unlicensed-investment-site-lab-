@@ -34,7 +34,7 @@ public static partial class MetricLabels
 
     // Sıra önemli: Statik alanlar yazıldıkları sırayla kurulur; aşağıdaki sözlük bu iki listeyi kullanır.
     /// <summary>Toplama turu sonuçları (<c>fraud_collection_runs_total</c>).</summary>
-    public static IReadOnlyList<string> RunOutcomes { get; } = ["Completed", "Partial", "Failed", "NoTargets", "Cancelled", "LockedOut", "Crashed"];
+    public static IReadOnlyList<string> RunOutcomes { get; } = ["Completed", "Partial", "Failed", "NoTargets", "Cancelled", "LockedOut", "PreflightBlocked", "Crashed"];
 
     /// <summary>Tazelik ölçülen tablolar. Sorgular sabittir (DataFreshnessMonitor).</summary>
     public static IReadOnlyList<string> FreshnessTables { get; } =
@@ -52,7 +52,7 @@ public static partial class MetricLabels
         // DNS çözücü kısa adı (koddaki katalog: cloudflare, google).
         ["resolver"] = v => ShortName().IsMatch(v),
         ["transport"] = OneOf(Enum.GetNames<DnsTransport>()),
-        // Son DNS turunun sınıfları (bkz. DnsMetrics): cevap, NXDOMAIN, SERVFAIL, diğer hata.
+        // Son DNS ölçüm gününün sınıfları (bkz. DnsMetrics): cevap, NXDOMAIN, SERVFAIL, diğer hata.
         ["result"] = OneOf("answer", "nxdomain", "servfail", "error"),
         ["table"] = OneOf(FreshnessTables),
         // Toplama hedefinin grubu: yalnızca iki sabit değer. Alt grup (G1..G4) bile etikete girmez.

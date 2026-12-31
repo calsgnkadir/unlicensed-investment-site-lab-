@@ -848,13 +848,13 @@
     },
     {
       "type": "table",
-      "title": "Son DNS turu (yol x sınıf)",
+      "title": "Son DNS ölçüm günü (yol x sınıf)",
       "id": 18,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "answer: NOERROR. nxdomain ve servfail gerçek cevaptır (hata payına girmez). error: zaman aşımı, bağlantı, bozuk paket, REFUSED, DoH HTTP.",
+      "description": "answer: NOERROR. nxdomain ve servfail gerçek cevaptır (hata payına girmez). error: zaman aşımı, bağlantı, bozuk paket, REFUSED, DoH HTTP. Tablodan (dns_snapshots) hesaplanır; yeniden başlatma silmez.",
       "targets": [
         {
           "datasource": {
@@ -889,14 +889,14 @@
       ],
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 7,
         "x": 0,
         "y": 42
       }
     },
     {
       "type": "bargauge",
-      "title": "Son tur hata payı (yol başına)",
+      "title": "Son gün hata payı (yol başına)",
       "id": 19,
       "datasource": {
         "type": "prometheus",
@@ -956,8 +956,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 5,
+        "x": 7,
         "y": 42
       }
     },
@@ -1026,8 +1026,72 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
+        "y": 42
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Ağ ön kontrolü (son deneme, yol başına)",
+      "id": 45,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "1: yol çözücüden cevap getirdi. 0: getirmedi; o ağda DNS turu başlamaz (DnsRoundBlocked: 2 saat). Yalnızca erişilebilirlik; konumun ev olduğunu kanıtlamaz.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "fraud_dns_preflight_path_up",
+          "legendFormat": "{{resolver}} {{transport}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
         "y": 42
       }
     },
@@ -1215,7 +1279,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "NetworkCollectionStale: DNS için 26 saat.",
+      "description": "NetworkCollectionStale: DNS için 26 saat. crt.sh ve Wayback ayrı döngüde, tur bittikten 24 saat sonra.",
       "targets": [
         {
           "datasource": {
