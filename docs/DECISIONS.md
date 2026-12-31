@@ -422,3 +422,11 @@ Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Örneklemin topl
 6. **Prova:** Dondurma commit'inden hemen sonra aynı komut bir kez çalıştırılır. F+28 dolmadığı için kilitten önce durur ve hak harcamaz.
 7. **Günlük alarm (Kadircan'ın kararı):** `dailyNewDomains` boş kalır. Rapor günlük alarm sayısı vermez, yalnızca yanlış alarm oranını verir.
 8. **0,001'in sınırı (Kadircan'ın kararı):** Bu değer yöntemde "adında anahtar kelime geçen yeni siteler" için düşünülmüştü. Bütün yeni siteler için gerçek oran büyük olasılıkla daha düşüktür. Rastgele kontrol grubuyla (G4) hesaplanan precision bu yüzden iyimser olabilir. Bu not her precision değerinin yanında yazılır.
+
+## 2027-01-01: 2026/80 ve 2026/85 bültenlerinin onayı
+
+- **2026/80 (7 kayıt):** Kadircan bülten PDF'ine bakıp yedisini de onayladı.
+- **2026/85 (1 kayıt):** Kadircan bu bültene kendisi bakmadı, kontrolü devretti. Aday satırı, PDF'ten ayrıca çıkarılan metinle karşılaştırıldı ve aynı çıktı. Bu kayıtta elle insan incelemesi yoktur.
+- İki bültende başka engel listesi ya da engeli kaldıran bir düzeltme bulunmadı (metin aramasıyla).
+- Kayıtlar 52. hafta kontrol kurulumu bittikten sonra yüklenir, çünkü kurulum SPK listesini kullanır.
+- **Etkisi:** Bu bültenler ayar (2026/1-18) ve geçmiş test (2026/20-77) aralıklarının dışındadır, iki bölmeye de girmezler. Yüklenmelerinin nedeni, listedeki bir sitenin kontrol grubunda kalmamasıdır.
