@@ -498,6 +498,11 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
 
 ## Değişiklik kaydı
 
+- 2026-12-31 (sinyal sonucu görülmeden):
+  - **Pozitif sayısı:** 2026-12-26'da 2026/5 bülteni ayar dönemine eklendi (11 alan adı, `docs/DECISIONS.md`). Bölüm 10.1'deki 123 alan adı 134 oldu, test tarafındaki 48 değişmedi. Bölme kuralı aynı.
+  - **G4b boyutu:** Dondurma 700'ü beklemez, 2026-W52 üyeleri girince yapılır (`docs/DECISIONS.md`, 2026-12-31).
+  - **Günlük alarm (bölüm 8.2):** Yanlış alarm oranı yalnızca G4b'den alınır. G3'ten oran hesaplanmaz (2026-12-25, karar 4).
+
 - 2026-12-27 (hafta 2026-W51 kurulum sonucu, sinyal sonucu görülmeden):
   - **G4b W51:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w51.json`. 600 sorgu, 176 hata (E20, %29; 16'sı 5xx, 160'ı diğer), 81 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 67, Old'da 230. Başka grupta (E02): N'de 1.
   - **G3 W51** çalıştırılmadı (`docs/DECISIONS.md`, 2026-12-26).

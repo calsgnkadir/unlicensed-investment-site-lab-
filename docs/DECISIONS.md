@@ -361,3 +361,18 @@ Dört karar da Kadircan tarafından, sinyallerin ya da ağ betimlemesinin hiçbi
 - **İz:** Toplama tarihi ve ölçüm yeri (`lab-local`) özgün hâliyle duruyor. Kayıt bugün toplanmış gibi görünmez.
 - **Neden:** Kayıt olmadan bu alan adı, veri aslında elimizdeyken "bilinmiyor" sayılacaktı.
 - **Sınır:** Kopyalama elle yazılmış bir SQL işlemiyle, bir kez yapıldı. Kayıt sayısı işlem içinde denetlendi.
+
+## 2026-12-31: Dondurma öncesi dört karar
+
+Kadircan verdi. Hiçbir sinyal, eşik ya da ağ sonucu görülmeden yazıldı. Eksiklerin tam listesi: [DONDURMA_KONTROL.md](evaluation/DONDURMA_KONTROL.md).
+
+1. **Kilitli testin yöntemi:** Sinyallerin toplamı (`sum`): baseline, brand, new-cert-lexicon, cert-burst. Bedeli: Kilitli testte basit yöntemle kıyas yapılamaz. Kıyas geçmiş veri testinde kalır.
+2. **Eşik:** Dondurmadan önce, yalnızca ayar verisinden ve yalnızca G4 kontrollerinden hesaplanır. Bunun için yalnızca eşiği ve ayar sayılarını basan ayrı bir komut yazılacak. Test sonucunu da basan `eval-run --mode Historical` bu iş için kullanılmaz. Eşik kurallarla birlikte dondurulur.
+3. **Zaman:** G4b'nin 700'e ulaşması beklenmez. 2026-W52 üyeleri girince dondurulur (yaklaşık 276 üye). Raporda hedef değil, ulaşılan boyut yazılır. Bedeli: Yanlış alarm oranının aralığı daha geniş olur.
+4. **Taban oran:** Dondurmadan önce tarafsız örneklemden bir kez ölçülmesi denenir. Veri yetmezse 0,001 kalır ve raporda "varsayım, ölçülmedi" diye yazılır.
+
+**Kodda uygulanmamış yazılı kurallar.** Bunlar yeni karar değildir, yöntem belgesinde zaten yazılıydı. Dondurmadan önce kodlanacak:
+
+- Kilitli test ve eşik, F tarihinde dondurulmuş kontrol üyeleriyle çalışır. F'den sonra eklenen üye bunları değiştiremez.
+- F'den önce görülen G4b üyeleri yalnızca ayar tarafındadır.
+- Pozitifle bağlı kontroller ana yanlış alarm oranına girmez, ayrı raporlanır.
