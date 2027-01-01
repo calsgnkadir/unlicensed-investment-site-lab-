@@ -46,7 +46,7 @@ Komutlar `dotnet run --project src/Fraud.Collectors --` ardından yazılır.
 | Baseline terimleri | kodda, [BaselineTerms](../../src/Fraud.Domain/Signals/BaselineTerms.cs); commit ile | hazır |
 | Yabancı marka listesi | [foreign_brands.txt](../../src/Fraud.Signals/foreign_brands.txt), derlemeye gömülü; commit ile | hazır, ama FSB belgesiyle elle karşılaştırma [öneri olarak açık](../research/YABANCI_MARKA_DOGRULAMA.md) |
 | Yerli marka listesi | `signal.domesticBrandsSha256` | eksik |
-| Kontrol listeleri | [taahhüt dosyaları](commitments/) (G1, G2, G3 W47, G4a, G4b W47–W51) | hazır; W52 G4b taahhüdü depoda yok |
+| Kontrol listeleri | [taahhüt dosyaları](commitments/) (G1, G2, G3 W47, G4a, G4b W47–W52) | hazır |
 | Bülten aralıkları | `tuningBulletins` 2026/1–18, `historicalBulletins` 2026/20–77 | hazır |
 | Pozitif kayıtları ve sertifikalar | özet yok | eksik |
 | Sinyal parametreleri, %1 hedef, bootstrap, kontrol referansı, arşiv payı | [DECISIONS.md](../DECISIONS.md) 2026-11-16 ve 11-21 | hazır (kod ve örnek dosyadaki "onay bekliyor" notları eski) |
@@ -54,7 +54,7 @@ Komutlar `dotnet run --project src/Fraud.Collectors --` ardından yazılır.
 
 ## 4. Kontrol grupları, eşik ve çelişkiler
 
-**Boyutlar** ([değişiklik kaydı](../research/KONTROL_GRUBU_YONTEMI.md)): G1 66; G2 106 (hedef 300, alt sınır 100 geçildi); G3 5 (yalnızca betimleyici); G4a 300 (tamam); G4b W47–W51 ile 230 (hedef 700, tamam değil). Eşik yalnızca G4'ten seçilir. Kontrolün referansı "ilk sertifika + çekilen gecikme"dir; F'den sonraya düşen kontrol eşiğe girmez. Bu yüzden G4b'nin kaçının eşiğe gireceği hesaplanmadan bilinmez.
+**Boyutlar** ([değişiklik kaydı](../research/KONTROL_GRUBU_YONTEMI.md)): G1 66; G2 106 (hedef 300, alt sınır 100 geçildi); G3 5 (yalnızca betimleyici); G4a 300 (tamam); G4b W47–W52 ile 276 (hedef 700, tamam değil). Eşik yalnızca G4'ten seçilir. Kontrolün referansı "ilk sertifika + çekilen gecikme"dir; F'den sonraya düşen kontrol eşiğe girmez. Bu yüzden G4b'nin kaçının eşiğe gireceği hesaplanmadan bilinmez.
 
 **Eşik ne zaman hesaplanır, bakmak sayılır mı?** Kararlar yalnızca "eşik ayar verisinde seçilir" (11-16) ve "yalnızca G4" (11-21) der. Zamanı yazılı değil. Bugün eşiği görmenin tek yolu `eval-run --mode Historical`; bu komut test sonucunu da basar ve geçmiş testi bir kez çalışmalı ([ROADMAP](../ROADMAP.md) Hafta 12). Yani bugünkü yolla eşiğe bakmak, teste bakmaktır. Durum: karar bekliyor + kod eksik.
 

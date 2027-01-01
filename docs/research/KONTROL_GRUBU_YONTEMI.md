@@ -506,6 +506,10 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
   - **G4b (7.3, madde 4):** Dondurmadan önce eklenmiş ve referansı [F, F+28] içinde olan üye kilitli teste girer, eşikte kullanılmaz.
   - **Günlük alarm (bölüm 8.2):** Yanlış alarm oranı yalnızca G4b'den alınır. G3'ten oran hesaplanmaz (2026-12-25, karar 4).
 
+- 2027-01-01 (hafta 2026-W52 kurulum sonucu, sinyal sonucu görülmeden):
+  - **G4b W52:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w52.json`. 600 sorgu, 17 hata (E20, %3; 16'sı 5xx, 1'i zaman aşımı), 113 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 111, Old'da 313. Sorgu sınırı doldu.
+  - G4b toplamı W47–W52 ile 276 oldu (hedef 700, dondurmadan önce tamamlanmayacak).
+
 - 2026-12-27 (hafta 2026-W51 kurulum sonucu, sinyal sonucu görülmeden):
   - **G4b W51:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w51.json`. 600 sorgu, 176 hata (E20, %29; 16'sı 5xx, 160'ı diğer), 81 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 67, Old'da 230. Başka grupta (E02): N'de 1.
   - **G3 W51** çalıştırılmadı (`docs/DECISIONS.md`, 2026-12-26).
