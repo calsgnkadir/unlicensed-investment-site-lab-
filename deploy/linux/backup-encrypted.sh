@@ -58,7 +58,9 @@ if [ -d "$REPO_DIR/.git/fraud-lab" ]; then cp -a "$REPO_DIR/.git/fraud-lab" "$st
 n=0
 for extra in "$@"; do n=$((n + 1)); cp -r "$extra" "$stage/ek/$n"; done
 git -C "$REPO_DIR" rev-parse HEAD >"$stage/commit.txt"
-(cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
+# Liste önce bellekte kurulur: dosya aynı klasöre yazılırken kendisi de taranmasın.
+sums="$(cd "$stage" && find . -type f -print0 | sort -z | xargs -0 sha256sum)"
+printf '%s\n' "$sums" >"$stage/SHA256SUMS"
 
 info "Şifreleniyor (AES-256)."
 tar -C "$stage" -cf - . | gpg --batch --yes --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 \
