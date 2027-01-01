@@ -116,8 +116,8 @@ Kontrol listeleri `control_members` tablosunda ve `data/private/control/` altın
 [KONTROL_LISTESI_KURULUM.md](../../docs/research/KONTROL_LISTESI_KURULUM.md).
 
 **crt.sh hızı:** İki istek arası varsayılan 15 saniye. Ayar 12 saniyenin altına inemez (işletmeci: IP başına dakikada
-5 istek). `network` servisi artık crt.sh ve Wayback'i de toplar: pozitifler 7 günde bir, kontrol üyeleri alan adı
-başına bir kez. Kaynak kilidi sayesinde aynı anda ikinci bir crt.sh süreci çalışmaz (çıkış kodu 75).
+5 istek). `network` servisi artık crt.sh ve Wayback'i de toplar: pozitifler de kontrol üyeleri de 7 günde bir
+(DECISIONS 2027-01-01). Kaynak kilidi sayesinde aynı anda ikinci bir crt.sh süreci çalışmaz (çıkış kodu 75).
 
 **`network` servisini durdurmayın (2026-12-25).** Kilit kaynak başınadır (crt.sh, Wayback, DNS, RIPEstat, InternetDB
 ayrı ayrı). `network` crt.sh kilidini yalnızca kendi crt.sh turu sürerken tutar. Kontrol kurulumu (`control-build-g3`,
@@ -133,6 +133,21 @@ de güvenlidir: O sırada `network` crt.sh topluyorsa komut sorgu atmadan 75 ile
 # official_actions 171 değilse önce import-official-actions (gizli CSV konteynere salt okunur bağlanmalı).
 docker compose -f docker-compose.ct.yml run --rm network collect-crtsh       # ~171 × 15 sn ≈ 45 dk
 docker compose -f docker-compose.ct.yml run --rm network collect-wayback
+```
+
+**Pozitifleri ve kontrolleri aynı tarihe kadar toplamak.** İki kez yapılır: `dataCutoff` seçilmeden önce ve F+120 geçtikten
+sonra, kilitli testten önce. Tek tur iki grubu da sorar. Yaklaşık 930 ad: crt.sh en az 4 saat (× 15 sn), Wayback en az 1,5 saat
+(× 5 sn). crt.sh turu sürerken kontrol kurulumu ve `collect-shared-san` kilidi bekler; DNS turu etkilenmez.
+
+```bash
+# 1) Herkesi bir kez, önbelleğe bakmadan. 75 = network o an topluyor (sorgu atılmadı); bitince yeniden çalıştırın.
+docker compose -f docker-compose.ct.yml run --rm network collect-crtsh --force true
+# 2) Cevap alınamayanlar için force OLMADAN, çıkış kodu 0 olana kadar. Yalnızca eksik kalan adlar sorulur.
+docker compose -f docker-compose.ct.yml run --rm network collect-crtsh
+# 3) Aynısı Wayback için.
+docker compose -f docker-compose.ct.yml run --rm network collect-wayback --force true
+docker compose -f docker-compose.ct.yml run --rm network collect-wayback
+# 4) dataCutoff, son komut 0 ile bittikten SONRAKİ bir an seçilir.
 ```
 
 **Kurma sırası** (öncelik G1 > G2 > G3 > G4; her komut aynı haftayı ya da aynı tek seferlik grubu ikinci kez kurmaz):
@@ -185,7 +200,9 @@ Her kurma bir taahhüt üretir: gizli açıklama `data/private/commitments/`, a�
 
 ## Dondurma ve kilitli test
 
-Bu komutlar ağa istek atmaz ve veritabanını yalnızca okur. **Sıra önemlidir.** `<yapılandırma>`, depo köküne göre yoldur ve
+Bu komutlar ağa istek atmaz. Veritabanına yalnızca `eval-run` yazar: her geriye dönük çalıştırma ve her kilitli deneme
+`evaluation_runs` tablosuna bir satırdır, kilitli testin raporu `locked_run_report` tablosundadır. Bu tablolar için önce
+`./install.sh` (`migrate`) çalışmış olmalı. **Sıra önemlidir.** `<yapılandırma>`, depo köküne göre yoldur ve
 kilitli testten önce commit edilmiş olmalıdır. Bu klasörden (`deploy/linux`):
 
 ```bash
@@ -193,7 +210,7 @@ kilitli testten önce commit edilmiş olmalıdır. Bu klasörden (`deploy/linux`
 docker compose --profile tools run --rm tools base-rate-check --config <yapılandırma>
 # 2) Dondurulacak eşik ve özetler. Test sonucu basmaz. Dört değeri "frozen" alanına yazın ve commit edin.
 docker compose --profile tools run --rm tools eval-threshold --config <yapılandırma>
-# 3) Geçmiş veri testi. TEST SONUCU BASAR: yalnızca dondurma commit'inden sonra, bir kez.
+# 3) Geriye dönük test. TEST SONUCU BASAR. Dondurma commit'i yoksa, yapılandırma commit'li değilse ya da depo kirliyse reddedilir.
 docker compose --profile tools run --rm tools eval-run --mode Historical --config <yapılandırma>
 ```
 
@@ -206,7 +223,7 @@ docker compose --profile tools run --rm tools eval-run --mode Historical --confi
 - İnternet yoktur, yalnızca veritabanı ağı vardır. NuGet paketleri `tools`'un doldurduğu birimden salt okunur gelir. Bu
   yüzden aynı commit'te önce bir `tools` komutu çalışmış olmalıdır.
 
-**Prova (dondurma commit'inden hemen sonra, hak harcamaz).** F+28 dolmadan komut denetimleri yapar ve kilitten önce durur:
+**Prova (dondurma commit'inden hemen sonra, hak harcamaz).** F+120 dolmadan komut denetimleri yapar ve kilitten önce durur:
 
 ```bash
 git -C ../.. status --short                             # boş olmalı
@@ -217,9 +234,9 @@ docker compose --profile locked run --rm locked eval-run --mode Locked --config 
 ls -A ../../.git/fraud-lab                              # boş olmalı
 ```
 
-F+28 geçtikten sonra aynı komut testi **çalıştırır**; prova diye bir daha çalıştırmayın.
+F+120 geçtikten sonra aynı komut testi **çalıştırır**; prova diye bir daha çalıştırmayın.
 
-**Kilitli test (F+28'den sonra, bir kez).** Önce `./backup.sh`. Depo dondurma commit'inde ve temiz olmalı. Çıktı dosyaya da
+**Kilitli test (F+120'den sonra, bir kez).** Önce `./backup.sh`. Depo dondurma commit'inde ve temiz olmalı. Çıktı dosyaya da
 yazılır: Konteyner silinir, pencere kapanırsa sonuç kaybolmasın.
 
 ```bash
@@ -229,7 +246,11 @@ docker compose --profile locked run --rm locked eval-run --mode Locked --config 
   2>&1 | tee -a ../../data/private/evaluation/kilitli-test.txt
 ```
 
-- Kilit kaydı konakta kalır: `.git/fraud-lab/locked-run.json`. Silmeyin. İkinci çalıştırma reddedilir.
+- Kilit kaydı konakta kalır: `.git/fraud-lab/locked-run.json`. Silmeyin. Rapor da oradadır: `locked-run-report.txt`.
+- Rapor önce saklanır, sonra ekrana basılır. Rapor saklandıysa komut bir daha çalışmaz ve raporun yerini söyler; `--allow-rerun`
+  ya da başka bir kopya da bunu değiştirmez.
+- Komut rapor saklanmadan kesildiyse aynı commit ve yapılandırmayla aynı komutu yeniden çalıştırın. Her deneme sayılır ve sayı
+  raporda yazar.
 - Komutun bastığı "ZORUNLU ADIM" satırları konakta, depo kökünde çalıştırılır (konteynerde internet yoktur). Yoldaki
   `/repo/` yerine depo kökü yazılır.
 - Bu komutlar çalışırken başka bir `tools` komutu çalıştırmayın: İki servis aynı derleme birimini kullanır. Süren bir kontrol
@@ -246,6 +267,8 @@ Toplayıcı **etiket yazmaz**. Bülteni indirir, aday dosyası üretir; insan on
   yeniden denetim). İstekler arası en az 5 saniye; ayarla düşürülemez. HTML en çok 2 MB, PDF en çok 20 MB.
 - **Günde en çok bir kez** (Türkiye günü): Bugün `collection_log`'da `SpkBulletins` satırı varsa hiç istek atmadan
   "zaten çalıştı" yazar ve 0 ile çıkar. Başarısız gün de sayılır.
+- **Ocakta** `--year` verilmezse önce geçen yılın, sonra yeni yılın listesi okunur; ikisi aynı günlük haktır. Yeni yılın listesi
+  boşsa hata sayılmaz. Sayfa hiç yoksa (404) hata yazılır: adres kalıbının yeni yılda da aynı olduğu doğrulanmadı.
 - 429 ya da 5xx: 60 saniye bekleyip bir kez yeniden dener; yine olmazsa o gün bırakır (kalanlar ertesi güne).
 - Dosyalar: PDF `data/private/spk/pdf/<yıl>-<no>.pdf` (ad tamsayıdan kurulur; `2026-5.docx.pdf` da `2026-5.pdf` olur),
   aday dosyası `data/private/spk/adaylar/<yıl>-<no>.csv`. İkisi de git dışında. İçerik değişirse eski PDF
@@ -699,6 +722,24 @@ systemctl --user enable --now fraud-lab-backup.timer
 sudo loginctl enable-linger "$USER"   # oturum kapalıyken de çalışsın
 systemctl --user list-timers          # sonraki çalışma zamanı
 ```
+
+### Şifreli tam yedek (harici disk)
+
+`backup.sh` yalnızca veritabanını alır. Taahhütlerin gizli açıklamaları, kontrol listeleri, kimlik anahtarı, `.env`, `secrets/`
+ve kilitli test kaydı (`.git/fraud-lab`) kaybolursa geri üretilemez. Tam yedek hepsini tek şifreli dosyaya koyar:
+
+```bash
+./backup-encrypted.sh                       # başka klasör eklemek için: ./backup-encrypted.sh /yol/klasor
+./restore-check.sh ~/fraud-lab-backups/fraud_lab_tam_<UTC zaman>.tar.gpg
+```
+
+- Parola yalnızca terminalde sorulur, hiçbir dosyada durmaz. **Unutulursa yedek açılamaz.**
+- Şifreleme: `gpg`, AES-256. Yedek yazılınca bir kez geri açılarak denetlenir.
+- `.gpg` ve `.sha256` dosyalarını harici diske kopyalayın ve orada özeti denetleyin (`sha256sum -c`). Aynı diskteki kopya
+  disk bozulmasına karşı korumaz. Eski tam yedekler kendiliğinden silinmez.
+- `restore-check.sh` çalışan sisteme dokunmaz. Yedeği ağı olmayan geçici bir PostgreSQL'e yükler, dosya özetlerini ve tablo
+  sayılarını karşılaştırır, sonra açtığı her şeyi siler. 3,5 GB'lık veritabanında yaklaşık 10 dakika sürdü (2027-01-01).
+- Ne zaman: dondurmadan hemen önce ve sonra, kilitli testten önce ve sonra, her yeni kontrol grubundan sonra.
 
 ## Yedekten dönme
 

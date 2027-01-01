@@ -1,14 +1,15 @@
 {
-  // Örnek yapılandırma. Değerler onaylıdır (DECISIONS 2026-11-16, 11-21 ve 12-31).
+  // Örnek yapılandırma. Değerler onaylıdır (DECISIONS 2026-11-16, 11-21, 12-31 ve 2027-01-01).
   "seed": "eval-2026-11-15",
   "tuningBulletins": { "from": "2026/1", "to": "2026/18" },
+  // Son bülten kodda 2026/77 ile sınırlıdır.
   "historicalBulletins": { "from": "2026/20", "to": "2026/77" },
   // Dondurma tarihi F ve veri kesimi. Kesim F'den önce olmalı. İkisini de eval-threshold ve kilitli test ister.
   "freezeDate": null,
   "dataCutoff": null,
   // eval-threshold'un bastığı dört değer: threshold, rulesSha256, tuningInputsSha256, otherInputsSha256.
   "frozen": null,
-  "lockedWindowDays": 28,
+  "lockedWindowDays": 120,
   "controlTuningShare": 0.70,
   // Kontrol referansı = ilk sertifika + ayar pozitiflerinden çekilen gecikme.
   "controlReference": "MatchedLag",
@@ -25,13 +26,14 @@
   // Bir grubun "veri var mı" oranı pozitiflerden bu kadar farklıysa rapor uyarır.
   "coverageWarningGap": 0.20,
   // Sinyal (Hafta 7). name: random | baseline | brand | new-cert-lexicon | cert-burst | numbered | sum.
-  // Kilitli testin onaylı sinyali "sum"dır (DECISIONS 2026-12-31): aşağıdaki dört parça.
-  // "sum" parçaların ağırlıksız toplamıdır. ablation yalnızca Historical kipte çalışır.
+  // Kilitli testin onaylı sinyali "sum"dır (DECISIONS 2026-12-31, 2027-01-01): aşağıdaki üç parça.
+  // "sum" parçaların ağırlıksız toplamıdır. baseline parça olamaz: tek başına ve ablasyonda kıyas için çalışır (DECISIONS 2027-01-01).
+  // ablation yalnızca Historical kipte çalışır.
   // brand için önce: signals-brands (data/private/signals/brands.txt). Sayılar sabit varsayılan, sonuca göre seçilmedi.
   "signal": {
     "name": "sum",
     "seed": "random-2026-11-15",
-    "parts": [ "baseline", "brand", "new-cert-lexicon", "cert-burst" ],
+    "parts": [ "brand", "new-cert-lexicon", "cert-burst" ],
     "ablation": false,
     "newCertificateDays": 28,
     "burstWindowDays": 30,

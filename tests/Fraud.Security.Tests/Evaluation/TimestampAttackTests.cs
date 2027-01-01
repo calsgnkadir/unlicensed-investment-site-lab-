@@ -128,10 +128,11 @@ public sealed class TimestampAttackTests : IDisposable
         // denetlenmiyor. İleriye dönük kip de LockedRunOrchestrator'dan (temiz worktree, HEAD) geçmeli; parmak izinin
         // tsa_roots.txt'e eklendiği commit'in tarihi damga zamanından önce olmalı (git log --format=%cI -S<parmak_izi>).
         var code = RepoFiles.Read("src/Fraud.Collectors/Evaluation/EvaluationCommands.cs");
-        var prospective = code[code.IndexOf("if (mode == EvaluationMode.Prospective)", StringComparison.Ordinal)..];
-        prospective = prospective[..prospective.IndexOf("var data = await loader.LoadAsync", StringComparison.Ordinal)];
+        // Denetim artık üç kipte ortaktır ve ileriye dönük bölümden ÖNCE durur; yalnızca test kancası olan ileriye dönük kip atlar.
+        var before = code[..code.IndexOf("if (mode == EvaluationMode.Prospective)", StringComparison.Ordinal)];
 
-        Assert.Matches("CheckSourceStateAsync|CheckFrozenStateAsync|LockedRunOrchestrator|Orchestrat", prospective);
+        Assert.Matches(@"if \(mode != EvaluationMode\.Prospective \|\| testHooks is null\)\s*\{[^}]*CheckFrozenStateAsync", before);
+        Assert.Matches("needsCleanBuild = mode is EvaluationMode.Locked or EvaluationMode.Prospective && testHooks is null", before);
     }
 
     [Fact]

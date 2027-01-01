@@ -70,7 +70,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
         var overlapping = 0;
         var memberRows = await db.ControlMembers
             .Where(m => m.AssignedAt <= cutoff)
-            .Select(m => new { m.Domain.RegistrableDomain, m.Group, m.Frame, m.Week, m.CommitmentId, m.FirstCertificateAt, m.TurkeyLinked })
+            .Select(m => new { m.Domain.RegistrableDomain, m.Group, m.Frame, m.Week, m.CommitmentId, m.FirstCertificateAt, m.FirstLoggedAt, m.TurkeyLinked })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var g2BelowMinimum = await G2BelowMinimumAsync(cancellationToken).ConfigureAwait(false);
         var controlRows = new List<ControlRow>();
@@ -87,7 +87,10 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
             // kural uydurulmaz; raporda "uygulanmadı" diye yazılır.
             controlRows.Add(new ControlRow(
                 m.RegistrableDomain, GroupOf(m.Group), FrameOf(m.Frame), false, m.FirstCertificateAt, null, m.Week, m.CommitmentId, m.TurkeyLinked,
-                BuildBelowMinimum: m.Group == Fraud.Domain.Control.ControlGroup.G2 && g2BelowMinimum));
+                BuildBelowMinimum: m.Group == Fraud.Domain.Control.ControlGroup.G2 && g2BelowMinimum,
+                // Yaş sınıfı kontrol kurulumundaki kuralla aynı (AgeClasses). Tarihlerden biri yoksa "yeni" sayılmaz.
+                NewAtSelection: m is { Group: Fraud.Domain.Control.ControlGroup.G4b, FirstLoggedAt: { } seen, FirstCertificateAt: { } first }
+                    && Fraud.Collectors.Control.AgeClasses.Of(seen, first) == Fraud.Collectors.Control.AgeClass.New));
         }
 
         // 3) Gözlemler: kayıtlı alan adı → domains satırları.
@@ -171,6 +174,7 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
                 CommitmentId = c.CommitmentId,
                 TurkeyLinked = c.TurkeyLinked,
                 BuildBelowMinimum = c.BuildBelowMinimum,
+                NewAtSelection = c.NewAtSelection,
             });
             observations.Add(NameObservation(c.Domain));
         }
@@ -328,5 +332,5 @@ public sealed class EvaluationDataLoader(FraudDbContext db, IDomainNameNormalize
 
     private sealed record ControlRow(
         string Domain, SubjectGroup Group, Subgroup Subgroup, bool Linked, DateTimeOffset? FirstCertificateAt, DateTimeOffset? ReferenceTime,
-        string? Week, string? CommitmentId, bool? TurkeyLinked, bool BuildBelowMinimum);
+        string? Week, string? CommitmentId, bool? TurkeyLinked, bool BuildBelowMinimum, bool NewAtSelection);
 }

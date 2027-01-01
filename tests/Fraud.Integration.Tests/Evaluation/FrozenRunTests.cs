@@ -5,6 +5,7 @@ using Fraud.Collectors.Evaluation;
 using Fraud.Domain.Control;
 using Fraud.Domain.DomainNames;
 using Fraud.Domain.OfficialActions;
+using Fraud.Domain.Runs;
 using Fraud.Evaluation;
 using Fraud.Evaluation.Model;
 using Fraud.Evaluation.Running;
@@ -71,7 +72,7 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
     private static EvaluationConfig Config() => new()
     {
         FreezeDate = Freeze, DataCutoff = Cutoff, BootstrapIterations = 100, TargetFalseAlarmRate = 0.10,
-        Signal = new SignalConfig { Name = "sum", Parts = ["baseline", "cert-burst"] },
+        Signal = new SignalConfig { Name = "sum", Parts = ["numbered", "cert-burst"] },
     };
 
     private static ISignal Signal(EvaluationConfig config) => SignalCatalog.Create(config.Signal, new SignalResources(null, null));
@@ -210,8 +211,8 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
         Assert.All(atCutoff.Where(p => groups[p.Key].Subgroup == Subgroup.FrameNeutral),
             p => Assert.Contains(p.Value, new[] { SplitPart.Tuning, SplitPart.Excluded }));
 
-        // Pencere sonunda: DECISIONS 2026-11-16, referansı [F, F+28] içinde olan üye kilitli teste girer. Aynı üye eşikte yoktur.
-        var later = Parts(config, subjects, Freeze.AddDays(28));
+        // Pencere sonunda: DECISIONS 2026-11-16, referansı [F, F+120] içinde olan üye kilitli teste girer. Aynı üye eşikte yoktur.
+        var later = Parts(config, subjects, Freeze.AddDays(120));
         Assert.DoesNotContain(later, p => groups[p.Key].Subgroup == Subgroup.FrameNeutral && p.Value == SplitPart.Historical);
         var locked = later.Where(p => p.Value == SplitPart.Locked).Select(p => p.Key).ToList();
         Assert.NotEmpty(locked);
@@ -367,9 +368,9 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
     {
         var config = new EvaluationConfig { FreezeDate = Freeze };
 
-        Assert.NotNull(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(27)));
-        Assert.NotNull(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(28)));
-        Assert.Null(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(28).AddTicks(1)));
+        Assert.NotNull(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(28).AddTicks(1)));
+        Assert.NotNull(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(120)));
+        Assert.Null(EvaluationCommands.LockedWindowOpenProblem(config, Freeze.AddDays(120).AddTicks(1)));
     }
 
     [Fact]
@@ -431,18 +432,13 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
     {
         await using var db = await postgres.CreateMigratedContextAsync();
         var ct = TestContext.Current.CancellationToken;
+        using var git = new GitTestRepo();
         await SeedAsync(db, ct);
-        var config = Config();
-        var report = await ThresholdAsync(db, await WriteAsync(Json(config), ct), ct);
-        // Komutun bastığı dört satır, yapılandırmaya olduğu gibi yazılabilen JSON'dur.
-        var frozen = JsonNode.Parse("{" + string.Concat(Lines(report)[^4..]) + "}")!;
-        var good = JsonNode.Parse(Json(config))!.AsObject();
-        good["Frozen"] = frozen;
+        var good = await FreezeAsync(db, Config(), git, ct);
+        var frozen = good["Frozen"]!;
 
-        // Her değer tutuyor: Denetim geçilir, sıradaki engel git denetimidir (geçici kök bir git deposu değil).
-        Assert.Contains("--commit", await RefusalAsync(good), StringComparison.Ordinal);
-        // Aynı doğru yapılandırma, pencere dolmadan: kilit alınmadan reddedilir.
-        var (early, earlyText) = await RunAsync("Locked", good, Freeze.AddDays(27));
+        // Her değer tutuyor ama pencere dolmadı: kilit alınmadan reddedilir.
+        var (early, earlyText) = await RunAsync("Locked", good, Freeze.AddDays(119));
         Assert.Equal(2, early);
         Assert.Contains("daha dolmadı", earlyText, StringComparison.Ordinal);
         Assert.Contains("frozen.threshold", await RefusalAsync(Changed(f => f["threshold"] = 7.5)), StringComparison.Ordinal);
@@ -458,7 +454,8 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("Eşik: " + frozen["threshold"]!.ToJsonString(), text, StringComparison.Ordinal);
         Assert.Equal(2, (await RunAsync("Historical", Changed(f => f["threshold"] = 7.5))).Code);
-        Assert.Empty(Directory.EnumerateFiles(_dir, "locked-run*", SearchOption.AllDirectories));
+        Assert.Empty(Directory.EnumerateFiles(git.Root, "locked-run*", SearchOption.AllDirectories));
+        Assert.Equal(0, await db.EvaluationRuns.CountAsync(r => r.Mode == EvaluationRun.Locked, ct));
 
         JsonObject Changed(Action<JsonNode> change)
         {
@@ -475,15 +472,335 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
             return message;
         }
 
-        async Task<(int Code, string Text)> RunAsync(string mode, JsonObject node, DateTimeOffset? now = null)
+        Task<(int Code, string Text)> RunAsync(string mode, JsonObject node, DateTimeOffset? now = null) => CommandAsync(db, git, mode, node, ct, now);
+    }
+
+    // ---- Kilitli testin açıkları (DECISIONS 2027-01-01) ----
+
+    /// <summary>Dondurulmuş yapılandırma: eval-threshold'un bastığı dört satır, olduğu gibi yazılabilen JSON'dur.</summary>
+    private static async Task<JsonObject> FreezeAsync(FraudDbContext db, EvaluationConfig config, GitTestRepo git, CancellationToken ct)
+    {
+        git.Commit("eval.json", Json(config));
+        using var output = new StringWriter();
+        Assert.Equal(0, await ThresholdCommand.RunAsync(db, new PublicSuffixDomainNormalizer(),
+            EvaluationCommands.ParseArgs(["--config", Path.Combine(git.Root, "eval.json")]), output, git.Context, ct));
+        var good = JsonNode.Parse(Json(config))!.AsObject();
+        good["Frozen"] = JsonNode.Parse("{" + string.Concat(Lines(output.ToString())[^4..]) + "}")!;
+        return good;
+    }
+
+    /// <summary>
+    /// Yapılandırmayı commit edip komutu çalıştırır. Kanca yalnızca temiz worktree derlemesini atlatır ve "derlenen commit"i verir;
+    /// git, özet, pencere ve kilit denetimleri aynen çalışır.
+    /// </summary>
+    private static async Task<(int Code, string Text)> CommandAsync(
+        FraudDbContext db, GitTestRepo git, string mode, JsonObject node, CancellationToken ct, DateTimeOffset? now = null, Action? afterLock = null,
+        TextWriter? writer = null, params string[] extra)
+    {
+        using var own = new StringWriter();
+        var head = git.Commit("eval.json", node.ToJsonString());
+        db.ChangeTracker.Clear();
+        var code = await EvaluationCommands.EvalRunCoreAsync(db, new PublicSuffixDomainNormalizer(),
+            EvaluationCommands.ParseArgs(["--mode", mode, "--config", Path.Combine(git.Root, "eval.json"), "--commit", head, .. extra]),
+            writer ?? own, git.Context, Hooks(head, now, afterLock), ct);
+        return (code, (writer ?? own).ToString()!);
+    }
+
+    private static EvaluationCommands.TestHooks Hooks(string head, DateTimeOffset? now = null, Action? afterLock = null) =>
+        new(new HashSet<string>(StringComparer.Ordinal), _ => null, now ?? Freeze.AddDays(121), head, afterLock);
+
+    private static string ReportFile(GitTestRepo git) => Path.Combine(git.Root, ".git", "fraud-lab", "locked-run-report.txt");
+
+    private async Task<(FraudDbContext Db, GitTestRepo Git, JsonObject Config)> LockedSetupAsync(CancellationToken ct)
+    {
+        var db = await postgres.CreateMigratedContextAsync();
+        var git = new GitTestRepo();
+        await SeedAsync(db, ct);
+        var config = await FreezeAsync(db, Config(), git, ct);
+        await AddAsync(db, "yeni0.example", Freeze.AddDays(-40), After, (90, new DateOnly(2026, 12, 25)), null, ct);
+        return (db, git, config);
+    }
+
+    [Theory]
+    [InlineData("2026/20", "2026/78")]
+    [InlineData("2026/20", "2026/80")]
+    [InlineData("2026/20", "2027/1")]
+    [InlineData("2026/78", "2026/77")]
+    public void Historical_range_cannot_be_moved_past_2026_77(string from, string to)
+    {
+        var config = new EvaluationConfig { HistoricalBulletins = new() { From = from, To = to } };
+
+        Assert.Contains("2026/77", Assert.Throws<InvalidOperationException>(config.Validate).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>F ayarla oynanarak da F'den sonraki bir karar geriye dönük testte görünmez.</summary>
+    [Fact]
+    public void A_decision_after_F_is_never_in_the_historical_part()
+    {
+        Subject Positive(string id, DateTimeOffset decision) =>
+            new(id, SubjectGroup.Positive, Subgroup.PositiveNew, decision, new BulletinNumber(2026, 70), id, firstCertificateAt: decision.AddDays(-5));
+
+        var split = Splitter.Split([Positive("once", Freeze.AddDays(-1)), Positive("sonra", Freeze)], new EvaluationConfig { FreezeDate = Freeze });
+
+        Assert.Equal(SplitPart.Historical, split.PartOf("once"));
+        Assert.Equal(SplitPart.Excluded, split.PartOf("sonra"));
+    }
+
+    [Fact]
+    public async Task Historical_run_and_ablation_need_a_frozen_tracked_config_and_a_clean_repo_and_every_run_is_recorded()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        using var git = new GitTestRepo();
+        await SeedAsync(db, ct);
+        var good = await FreezeAsync(db, Config(), git, ct);
+        var ablation = good.DeepClone().AsObject();
+        ablation["Signal"]!["Ablation"] = true;
+
+        foreach (var config in new[] { good, ablation })
+        {
+            // 1) Dondurma bloğu yok.
+            var unfrozen = config.DeepClone().AsObject();
+            unfrozen["Frozen"] = null;
+            await RefusedAsync(await CommandAsync(db, git, "Historical", unfrozen, ct), "frozen");
+
+            // 2) Yapılandırma commit'ten sonra değişti. 3) İzlenmeyen bir yapılandırma. 4) Depoda başka bir değişiklik.
+            var head = git.Commit("eval.json", config.ToJsonString());
+            var path = Path.Combine(git.Root, "eval.json");
+            await File.AppendAllTextAsync(path, "\n", ct);
+            await RefusedAsync(await RawAsync(path, head), "temiz değil");
+            git.Commit("eval.json", config.ToJsonString());
+            var untracked = Path.Combine(git.Root, "data", "eval.json"); // git'in yok saydığı klasör: ağaç temiz görünür
+            Directory.CreateDirectory(Path.GetDirectoryName(untracked)!);
+            await File.WriteAllTextAsync(untracked, config.ToJsonString(), ct);
+            await RefusedAsync(await RawAsync(untracked, git.Head), "izlenmiyor");
+            var stray = Path.Combine(git.Root, "ek.txt");
+            await File.WriteAllTextAsync(stray, "x", ct);
+            await RefusedAsync(await RawAsync(path, git.Head), "temiz değil");
+            File.Delete(stray);
+        }
+
+        // Kapıdan geçen her çalıştırma bir satırdır.
+        var (code, text) = await CommandAsync(db, git, "Historical", good, ct);
+        Assert.Equal(0, code);
+        Assert.Contains("geriye dönük test", text, StringComparison.Ordinal);
+        Assert.Contains("kör test değildir", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(".example", text, StringComparison.Ordinal);
+        var goodCommit = git.Head;
+        Assert.Equal(0, (await CommandAsync(db, git, "Historical", good, ct)).Code);
+        var (ablationCode, table) = await CommandAsync(db, git, "Historical", ablation, ct);
+        Assert.Equal(0, ablationCode);
+        Assert.Contains("baseline (kıyas, toplama girmez)", table, StringComparison.Ordinal);
+        Assert.DoesNotContain("TOPLAM − baseline", table, StringComparison.Ordinal);
+        Assert.DoesNotContain(".example", table, StringComparison.Ordinal);
+
+        var runs = await db.EvaluationRuns.AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
+        Assert.Equal([(goodCommit, false), (goodCommit, false), (git.Head, true)], runs.Select(r => (r.Commit, r.Ablation)));
+        Assert.Equal(runs[0].ConfigSha256, runs[1].ConfigSha256);
+        Assert.NotEqual(runs[0].ConfigSha256, runs[2].ConfigSha256);
+        Assert.All(runs, r => Assert.Equal((EvaluationRun.Historical, (int?)null), (r.Mode, r.Attempt)));
+
+        async Task<(int, string)> RawAsync(string path, string head)
         {
             using var output = new StringWriter();
-            // Kanca yalnızca temiz worktree derlemesini atlatır; git, özet ve kilit denetimleri aynen çalışır.
             var exit = await EvaluationCommands.EvalRunCoreAsync(db, new PublicSuffixDomainNormalizer(),
-                EvaluationCommands.ParseArgs(["--mode", mode, "--config", await WriteAsync(node.ToJsonString(), ct), "--commit", new string('a', 40)]),
-                output, Repo(), new EvaluationCommands.TestHooks(new HashSet<string>(StringComparer.Ordinal), _ => null, now ?? Freeze.AddDays(29)), ct);
+                EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", path]), output, git.Context, Hooks(head), ct);
             return (exit, output.ToString());
         }
+
+        async Task RefusedAsync((int Code, string Text) result, string reason)
+        {
+            Assert.NotEqual(0, result.Code);
+            Assert.Contains(reason, result.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("recall", result.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, await db.EvaluationRuns.CountAsync(ct));
+        }
+    }
+
+    /// <summary>DECISIONS 2026-11-25 madde 2: duyarlılık satırı ve ağ kenarı kullanılıp kullanılmadığı raporda yazar.</summary>
+    [Fact]
+    public async Task Historical_report_says_whether_network_edges_were_used()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        using var git = new GitTestRepo();
+        await SeedAsync(db, ct);
+        var head = git.Commit("eval.json", (await FreezeAsync(db, Config(), git, ct)).ToJsonString());
+        var args = EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", Path.Combine(git.Root, "eval.json")]);
+
+        using var with = new StringWriter();
+        Assert.Equal(0, await EvaluationCommands.EvalRunCoreAsync(db, new PublicSuffixDomainNormalizer(), args, with, git.Context, Hooks(head), ct,
+            new Fraud.Collectors.RipeStat.RipeStatOptions().CdnAsns, _ => true));
+        using var without = new StringWriter();
+        Assert.Equal(0, await EvaluationCommands.EvalRunCoreAsync(db, new PublicSuffixDomainNormalizer(), args, without, git.Context, Hooks(head), ct));
+
+        Assert.Contains("ağ kenarı: kullanıldı", with.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış", with.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ağ verisi verilmedi", without.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finished_locked_run_is_refused_in_every_clone_and_points_to_the_stored_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+
+        var (code, text) = await CommandAsync(db, git, "Locked", config, ct);
+
+        Assert.True(code == 0, text);
+        Assert.Contains("Kilitli test denemesi: 1 ", text, StringComparison.Ordinal);
+        Assert.Matches("Recall: [01]/1 [(]birim sayısı az: yalnızca ham sayı[)]", text); // 10'dan az site: oran yok
+        var stored = await File.ReadAllTextAsync(ReportFile(git), ct);
+        Assert.EndsWith(stored, text, StringComparison.Ordinal); // ekrana basılan, saklananın aynısı
+        Assert.Equal(stored, (await db.LockedRunReports.AsNoTracking().SingleAsync(ct)).Report);
+
+        // Aynı kopya, --allow-rerun ile bile; sonra aynı veritabanına bağlı yepyeni bir kopya.
+        foreach (var clone in new[] { git, new GitTestRepo() })
+        {
+            await StoredRefusalAsync(await CommandAsync(db, clone, "Locked", config, ct), clone);
+            await StoredRefusalAsync(await CommandAsync(db, clone, "Locked", config, ct, extra: ["--allow-rerun", "true", "--reason", "yeniden"]), clone);
+            Assert.Equal(stored, await File.ReadAllTextAsync(ReportFile(clone), ct));
+            if (clone != git)
+            {
+                clone.Dispose();
+            }
+        }
+
+        Assert.Equal(1, await db.EvaluationRuns.CountAsync(ct));
+    }
+
+    private static Task StoredRefusalAsync((int Code, string Text) result, GitTestRepo git)
+    {
+        Assert.Equal(2, result.Code);
+        Assert.Contains("locked-run-report.txt", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Recall", result.Text, StringComparison.Ordinal);
+        Assert.True(File.Exists(ReportFile(git)));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Two_simultaneous_starts_have_one_winner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+        using var clone = new GitTestRepo();
+        await using var otherDb = PostgresFixture.CreateContext(db.Database.GetConnectionString()!);
+
+        // Gerçek bir kopyada data/private da taşınır: kimlik anahtarı farklı olsaydı veri özeti tutmaz, kopya daha kilide varmadan dururdu.
+        var key = Path.Combine("data", "private", "evaluation", "subject_id.key");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(clone.Root, key))!);
+        File.Copy(Path.Combine(git.Root, key), Path.Combine(clone.Root, key));
+
+        // İkinci kopya tam birincinin hesabı sırasında başlar. Süren deneme "yarıda kalmış" sanılmamalı.
+        (int Code, string Text) second = default;
+        var (first, _) = await CommandAsync(db, git, "Locked", config, ct,
+            afterLock: () => second = Task.Run(() => CommandAsync(otherDb, clone, "Locked", config, ct)).GetAwaiter().GetResult());
+
+        Assert.Equal((0, 75), (first, second.Code));
+        Assert.DoesNotContain("Recall", second.Text, StringComparison.Ordinal);
+        Assert.Equal(1, await db.EvaluationRuns.CountAsync(ct));
+
+        // Danışma kilidi olmasa da veritabanı aynı numaralı denemeyi ve ikinci raporu kabul etmez.
+        var ticket = LockedRunGuard.Acquire(Path.Combine(_dir, "a", "bilet.json"), new string('c', 64), new string('b', 40), Freeze);
+        Assert.False(await LockedRunStore.TryAddAttemptAsync(otherDb, ticket, ct));
+        Assert.False(await LockedRunStore.TryStoreReportAsync(otherDb, clone.Context, ticket, "ikinci", Freeze, ct));
+    }
+
+    [Fact]
+    public async Task A_locked_run_entry_at_head_refuses_any_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+        // Yorum satırı kayıt değildir; ağaçtaki değil HEAD'deki dosyaya bakılır.
+        git.Commit("docs/LOCKED_RUNS.txt", "# açıklama\n");
+        Assert.False(git.Context.HasCommittedLockedRun());
+        git.Commit("docs/LOCKED_RUNS.txt", "# açıklama\nlocked-run " + new string('d', 64) + "\n");
+
+        var (code, text) = await CommandAsync(db, git, "Locked", config, ct, extra: ["--allow-rerun", "true", "--reason", "x"]);
+
+        Assert.Equal(2, code);
+        Assert.Contains("docs/LOCKED_RUNS.txt", text, StringComparison.Ordinal);
+        Assert.Equal(0, await db.EvaluationRuns.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task An_interrupted_run_prints_nothing_and_resumes_only_with_the_same_commit_and_config()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+        using var output = new StringWriter();
+
+        // Kilitten sonra, hesap bitmeden ölüm.
+        await Assert.ThrowsAsync<IOException>(() => CommandAsync(db, git, "Locked", config, ct, afterLock: () => throw new IOException("kesildi"), writer: output));
+        Assert.DoesNotContain("Yüklendi", output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Recall", output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(ReportFile(git)));
+        Assert.Equal(0, await db.LockedRunReports.CountAsync(ct));
+
+        // Yapılandırma (ve commit) değişti: gerekçe olmadan sürdürülemez, deneme yazılmaz.
+        var spaced = JsonNode.Parse(config.ToJsonString())!.AsObject();
+        spaced["TimestampAuthorityRootFile"] = "baska.pem";
+        var (changed, why) = await CommandAsync(db, git, "Locked", spaced, ct);
+        Assert.Equal(2, changed);
+        Assert.Contains("sürdürülemez", why, StringComparison.Ordinal);
+        Assert.Equal(1, await db.EvaluationRuns.CountAsync(ct));
+
+        // Gerekçeyle çalışır ama rapor bunu en üstte söyler ve iki denemeyi sayar.
+        var (rerun, text) = await CommandAsync(db, git, "Locked", spaced, ct, extra: ["--allow-rerun", "true", "--reason", "hata düzeltmesi"]);
+        Assert.Equal(0, rerun);
+        Assert.Contains("YENİDEN ÇALIŞTIRMA", text, StringComparison.Ordinal);
+        Assert.Contains("Kilitli test denemesi: 2 ", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_interrupted_run_resumes_with_the_attempt_count_in_the_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+        for (var i = 0; i < 2; i++)
+        {
+            await Assert.ThrowsAsync<IOException>(() => CommandAsync(db, git, "Locked", config, ct, afterLock: () => throw new IOException("kesildi")));
+        }
+
+        var (code, text) = await CommandAsync(db, git, "Locked", config, ct);
+
+        Assert.Equal(0, code);
+        Assert.Contains("Kilitli test denemesi: 3 ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("YENİDEN ÇALIŞTIRMA", text, StringComparison.Ordinal);
+        Assert.Equal([1, 2, 3], await db.EvaluationRuns.OrderBy(r => r.Id).Select(r => r.Attempt!.Value).ToListAsync(ct));
+        Assert.Equal(3, (await db.LockedRunReports.SingleAsync(ct)).Attempts);
+    }
+
+    [Fact]
+    public async Task A_report_stored_in_the_database_survives_a_crash_before_the_file_or_the_screen()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, git, config) = await LockedSetupAsync(ct);
+        await using var _ = db;
+        using var __ = git;
+        using var output = new StringWriter();
+
+        // Rapor dosyasının yerinde bir klasör var: veritabanına yazılır, dosyaya yazılamaz.
+        Directory.CreateDirectory(ReportFile(git));
+        await Assert.ThrowsAnyAsync<Exception>(() => CommandAsync(db, git, "Locked", config, ct, writer: output));
+        Assert.DoesNotContain("Recall", output.ToString(), StringComparison.Ordinal);
+        Directory.Delete(ReportFile(git));
+
+        // Sonraki çağrı hesap yapmaz: raporu veritabanından dosyaya yazar ve yerini söyler.
+        var (code, text) = await CommandAsync(db, git, "Locked", config, ct);
+        await StoredRefusalAsync((code, text), git);
+        Assert.Contains("Recall", await File.ReadAllTextAsync(ReportFile(git), ct), StringComparison.Ordinal);
+        Assert.Equal(1, await db.EvaluationRuns.CountAsync(ct));
     }
 
     /// <summary>Kilitli çalıştırmanın komuttaki adımları (git ve kilit dışında): kesimdeki veri, bugünkü veri, birim listesi, rapor.</summary>
@@ -498,7 +815,7 @@ public sealed class FrozenRunTests(PostgresFixture postgres) : IDisposable
         config.Frozen = Values(config, calibration.Threshold);
         var ticket = LockedRunGuard.Acquire(Path.Combine(_dir, Guid.NewGuid().ToString("N"), "bilet.json"), "cfg", new string('b', 40), Freeze);
         var data = EvaluationCommands.LockedData(config, atCutoff, current);
-        var report = EvaluationRunner.Run(config, EvaluationMode.Locked, data.Subjects, data.Observations, signal, ticket, Freeze.AddDays(29),
+        var report = EvaluationRunner.Run(config, EvaluationMode.Locked, data.Subjects, data.Observations, signal, ticket, Freeze.AddDays(121),
             calibration: calibration);
         Assert.Equal(1, report.TestPositives);
         Assert.Equal(12, report.TestControls);

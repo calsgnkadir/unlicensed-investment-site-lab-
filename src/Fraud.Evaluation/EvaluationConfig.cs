@@ -7,10 +7,10 @@ namespace Fraud.Evaluation;
 /// <summary>Test kipleri (ROADMAP Hafta 6, "Üç ayrı sınav").</summary>
 public enum EvaluationMode
 {
-    /// <summary>Geçmiş veri testi: 2026/20–2026/77 bültenleri. Bir kez çalışır, kirlenme riski raporda yazılır.</summary>
+    /// <summary>Geriye dönük test: 2026/20–2026/77 bültenleri. Siteler bültenlerden elle incelendi; raporda "kör test" denmez.</summary>
     Historical = 1,
 
-    /// <summary>Kilitli test: F ile F+28 gün arası. Yalnızca BİR kez çalışır (<see cref="Running.LockedRunGuard"/>).</summary>
+    /// <summary>Kilitli test: F ile F+120 gün arası. Yalnızca BİR kez çalışır (<see cref="Running.LockedRunGuard"/>).</summary>
     Locked = 2,
 
     /// <summary>İleriye dönük test: Alarm, karardan önce tarihli taahhütten önce verilmiş olmalı.</summary>
@@ -58,7 +58,9 @@ public sealed class SignalConfig
     public string Seed { get; set; } = "random-2026-11-15";
 
     /// <summary>"sum" sinyalinin parçaları ve ablasyonun sinyal kümesi.</summary>
-    public IReadOnlyList<string> Parts { get; set; } = ["baseline", "brand", "new-cert-lexicon", "cert-burst"];
+    /// <remarks><c>baseline</c> parça olamaz (DECISIONS 2027-01-01): Sekiz kelimesi finans sözlüğünde de var, aynı kelime iki kez
+    /// sayılırdı. Tek başına çalışır ve ablasyon tablosunda kıyas satırıdır.</remarks>
+    public IReadOnlyList<string> Parts { get; set; } = ["brand", "new-cert-lexicon", "cert-burst"];
 
     /// <summary>Doğruysa ablasyon: her parça tek başına, hepsinin toplamı ve her biri çıkarılmış toplam ayrı ayrı ölçülür.</summary>
     public bool Ablation { get; set; }
@@ -86,8 +88,9 @@ public sealed class SignalConfig
     {
         var parts = Parts ?? [];
         var badName = !KnownNames.Contains(Name);
-        // "sum" ve "random" parça olamaz: toplam iç içe girmesin, sahte sinyal gerçeklerle karışmasın.
-        var badParts = parts.Any(p => !KnownNames.Contains(p) || p is "sum" or "random")
+        // "sum", "random" ve "baseline" parça olamaz: toplam iç içe girmesin, sahte sinyal gerçeklerle karışmasın, temel kelime
+        // iki kez sayılmasın.
+        var badParts = parts.Any(p => !KnownNames.Contains(p) || p is "sum" or "random" or "baseline")
             || parts.Distinct(StringComparer.Ordinal).Count() != parts.Count;
         var needsParts = Name == "sum" || Ablation;
         var badNumbers = NewCertificateDays is < 1 or > 365 || BurstWindowDays is < 1 or > 365 || BurstMinCertificates is < 2 or > 1000;
@@ -146,6 +149,15 @@ public sealed class EvaluationConfig
 
     public const int MaxLockedWindowDays = 365;
 
+    /// <summary>
+    /// Geriye dönük testin son bülteni (DECISIONS 2027-01-01). KODDA sabit: Yapılandırma daha ileri bir bülten yazabilseydi
+    /// kilitli testin siteleri geriye dönük kipte, hak harcamadan görülebilirdi.
+    /// </summary>
+    public static readonly BulletinNumber LastHistoricalBulletin = BulletinNumber.Parse("2026/77");
+
+    /// <summary>10'dan az birimde oran verilmez (ROADMAP Hafta 6). Yapılandırma bu sınırı düşüremez, yalnızca yükseltebilir.</summary>
+    public const int LowestMinCountForRates = 10;
+
     /// <summary>Bölme ve gecikme çekimi için tohum. Seçimden ÖNCE yazılır.</summary>
     public string Seed { get; set; } = "eval-2026-11-15";
 
@@ -168,8 +180,8 @@ public sealed class EvaluationConfig
     /// <summary>Dondurulmuş eşik ve özetler. Kilitli testte zorunlu; varsa geçmiş veri testi de bunlarla çalışır.</summary>
     public FrozenValues? Frozen { get; set; }
 
-    /// <summary>Karar 2: Kilitli test penceresi F'den F + 28 güne kadar.</summary>
-    public int LockedWindowDays { get; set; } = 28;
+    /// <summary>Karar 2: Kilitli test penceresi F'den F + 120 güne kadar (DECISIONS 2027-01-01; önceden 28). Süre sonuca göre uzatılmaz.</summary>
+    public int LockedWindowDays { get; set; } = 120;
 
     /// <summary>Zamanla eşleşmeyen kontrollerde (G1, G2, G4a) ayar payı (7.3 madde 5: %70 / %30).</summary>
     public double ControlTuningShare { get; set; } = 0.70;
@@ -249,7 +261,12 @@ public sealed class EvaluationConfig
         ArgumentNullException.ThrowIfNull(Signal);
         Signal.Validate();
         _ = BulletinNumber.Parse(TuningBulletins.From);
-        _ = BulletinNumber.Parse(HistoricalBulletins.To);
+        if (BulletinNumber.Parse(HistoricalBulletins.To) > LastHistoricalBulletin
+            || BulletinNumber.Parse(HistoricalBulletins.From) > BulletinNumber.Parse(HistoricalBulletins.To))
+        {
+            throw new InvalidOperationException("Geriye dönük testin aralığı " + LastHistoricalBulletin + " bülteninde biter; daha ileri bir bülten yazılamaz.");
+        }
+
         if (BulletinNumber.Parse(TuningBulletins.To) >= BulletinNumber.Parse(HistoricalBulletins.From))
         {
             throw new InvalidOperationException("Ayar bültenleri test bültenlerinden önce bitmeli (zamana göre bölme).");
@@ -263,7 +280,7 @@ public sealed class EvaluationConfig
 
         if (BootstrapIterations is < 100 or > MaxBootstrapIterations
             || LockedWindowDays is < 1 or > MaxLockedWindowDays
-            || MinCountForRates is < 1 or > 1000
+            || MinCountForRates is < LowestMinCountForRates or > 1000
             || ArchiveKnownDelayDays is < 0 or > 365
             || !(CoverageWarningGap > 0 && CoverageWarningGap < 1)
             || DailyNewDomains is < 0

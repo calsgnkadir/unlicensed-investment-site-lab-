@@ -1226,6 +1226,114 @@ namespace Fraud.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Fraud.Domain.Runs.EvaluationRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("Ablation")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ablation");
+
+                    b.Property<int?>("Attempt")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt");
+
+                    b.Property<string>("BrandListSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("brand_list_sha256");
+
+                    b.Property<string>("Commit")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("commit");
+
+                    b.Property<string>("ConfigSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("config_sha256");
+
+                    b.Property<bool>("IsRerun")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_rerun");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("RerunReason")
+                        .HasColumnType("text")
+                        .HasColumnName("rerun_reason");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Attempt")
+                        .IsUnique()
+                        .HasDatabaseName("ux_evaluation_runs_attempt")
+                        .HasFilter("attempt IS NOT NULL");
+
+                    b.ToTable("evaluation_runs", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_evaluation_runs_commit", "commit ~ '^[0-9a-f]{40}$'");
+
+                            t.HasCheckConstraint("ck_evaluation_runs_mode", "(mode = 'Locked' AND COALESCE(attempt >= 1, FALSE) AND NOT ablation) OR (mode = 'Historical' AND attempt IS NULL AND NOT is_rerun)");
+
+                            t.HasCheckConstraint("ck_evaluation_runs_reason", "is_rerun = (rerun_reason IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Fraud.Domain.Runs.LockedRunReport", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<string>("Commit")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("commit");
+
+                    b.Property<string>("ConfigSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("config_sha256");
+
+                    b.Property<string>("Report")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("report");
+
+                    b.Property<DateTimeOffset>("StoredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stored_at");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("locked_run_report", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_locked_run_report_single", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Fraud.Domain.Archives.ArchiveSnapshot", b =>
                 {
                     b.HasOne("Fraud.Domain.DomainNames.DomainName", "Domain")

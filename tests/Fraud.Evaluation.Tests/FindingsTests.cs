@@ -86,11 +86,114 @@ public sealed class FindingsTests
         Assert.Null(Assert.Single(strata).SamplePrecision);
     }
 
+    // ---- Az alarmda sayı gizlenmez (DECISIONS 2027-01-01 karar 4) ----
+
+    /// <summary>
+    /// Sınır, tanımından bağımsız doğrulanır: p sınırken "k ya da daha az" olasılığı 0,05 olmalı. 2/300 için elle:
+    /// p = 0,0209 → (1−p)^300 = 0,001776; ×(1 + 300p/(1−p) + 300·299/2·(p/(1−p))²) = 0,001776 × (1 + 6,404 + 20,437) = 0,0494 ≈ 0,05.
+    /// 0 alarmda kapalı formül vardır: 1 − 0,05^(1/n).
+    /// </summary>
+    [Fact]
+    public void Exact_upper_bound_matches_a_hand_calculation()
+    {
+        static double ByHand(double p, int n)
+        {
+            var odds = p / (1 - p);
+            return Math.Pow(1 - p, n) * (1 + (n * odds) + (n * (n - 1) / 2.0 * odds * odds));
+        }
+
+        var bound = ExactBound.Upper(2, 300);
+        Assert.InRange(bound, 0.0205, 0.0210);
+        Assert.Equal(0.05, ByHand(bound, 300), 9);
+        Assert.InRange(ByHand(0.0209, 300), 0.0485, 0.0505);
+        Assert.Equal(1 - Math.Pow(0.05, 1.0 / 300), ExactBound.Upper(0, 300), 9);
+        Assert.Equal(1, ExactBound.Upper(7, 7));
+        Assert.Equal("en fazla %2,1", ExactBound.UpperText(2, 300));
+        Assert.Equal("en fazla %1", ExactBound.UpperText(0, 300)); // %0,994 yukarı yuvarlanır
+    }
+
+    [Fact]
+    public void Control_rows_show_raw_counts_and_a_bound_when_alarms_are_few()
+    {
+        static string Text(int hits, int total, double? rate) => EvaluationReport.FormatControl(new RateResult(hits, total, rate, null, null));
+
+        Assert.Equal("2/300, en fazla %2,1 (tek yönlü %95 kesin üst sınır)", Text(2, 300, 2 / 300.0));
+        Assert.StartsWith("0/300, en fazla %1 ", Text(0, 300, 0), StringComparison.Ordinal);
+        Assert.Equal("5/300 = 1.67%", Text(5, 300, 5 / 300.0));
+        Assert.Equal("298/300 = 99.33%", Text(298, 300, 298 / 300.0));
+        // İstisna: 5'ten az üyeli tabakada sayı tek bir siteyi ele verirdi.
+        Assert.StartsWith("<5/<5", Text(1, 1, null), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Overall_recall_always_shows_the_raw_count_and_its_interval()
+    {
+        var interval = new Interval(0.02, 0.15);
+        Assert.Equal("3/48 = 6.25%, küme %95 [2%, 15%], bülten %95 [2%, 15%]", EvaluationReport.FormatRecall(new RateResult(3, 48, 0.0625, interval, interval)));
+        // 0 isabette bootstrap [0, 0] verir; kesin sınır bunun "kesin sıfır" sanılmasını önler: 1 − 0,05^(1/48) = %6,05.
+        var none = EvaluationReport.FormatRecall(new RateResult(0, 48, 0, new Interval(0, 0), new Interval(0, 0)));
+        Assert.Contains("en fazla %6,1", none, StringComparison.Ordinal);
+        Assert.Contains("en az %93,9", EvaluationReport.FormatRecall(new RateResult(48, 48, 1, new Interval(1, 1), null)), StringComparison.Ordinal);
+        // 10'dan az site (kilitli test): ham sayı, oran yok.
+        Assert.Equal("4/9 (birim sayısı az: yalnızca ham sayı)", EvaluationReport.FormatRecall(new RateResult(4, 9, null, null, null)));
+    }
+
+    /// <summary>Genel satır 12/48 yazarken öteki alt grup 10/30 yazsaydı gizlenen hücre 12 − 10 = 2 diye bulunurdu.</summary>
+    [Fact]
+    public void A_hidden_subgroup_cell_cannot_be_found_by_subtraction()
+    {
+        static (Subgroup, RateResult) Row(Subgroup g, int hits, int total) => (g, new RateResult(hits, total, (double)hits / total, null, null));
+
+        var hidden = EvaluationReport.SubgroupTexts([Row(Subgroup.PositiveNew, 10, 30), Row(Subgroup.PositiveEstablished, 2, 18)]);
+        Assert.All(hidden, r => Assert.DoesNotContain("10", r.Text, StringComparison.Ordinal));
+        Assert.All(hidden, r => Assert.DoesNotContain("%", r.Text, StringComparison.Ordinal));
+        Assert.StartsWith("test birimi=30 ", hidden[0].Text, StringComparison.Ordinal);
+
+        // Birim sayısı da çıkarmayla bulunmaz: 48 − 45 = 3.
+        var few = EvaluationReport.SubgroupTexts([Row(Subgroup.PositiveNew, 20, 45), Row(Subgroup.PositiveEstablished, 1, 3)]);
+        Assert.Equal(["test birimi=-", "test birimi=<5"], few.Select(r => r.Text.Split(' ')[0] + " " + r.Text.Split(' ')[1]));
+
+        var shown = EvaluationReport.SubgroupTexts([Row(Subgroup.PositiveNew, 10, 30), Row(Subgroup.PositiveEstablished, 6, 18)]);
+        Assert.StartsWith("10/30 = ", shown[0].Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>Türkiye alt kümesi: G2'nin tamamı artık ham sayıyla basılır, alt kümenin hücresi yine gizli kalır.</summary>
+    [Fact]
+    public void Turkey_subset_stays_hidden_when_the_whole_row_shows_a_small_raw_count()
+    {
+        var whole = new StratumResult(SubjectGroup.ControlFinanceNews, Subgroup.None, false, new RateResult(3, 300, 0.01, null, null), null, null, null);
+        var subset = whole with { FalseAlarms = new RateResult(1, 120, 1 / 120.0, null, null), TurkeyLinkedSubset = true };
+
+        Assert.StartsWith("3/300, en fazla", EvaluationReport.FormatStratum(whole, [whole, subset]), StringComparison.Ordinal);
+        Assert.Equal("test birimi=120 (küçük hücre ya da tümleyeni küçük: sayı, oran ve aralık yazılmaz)", EvaluationReport.FormatStratum(subset, [whole, subset]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Report_says_when_false_alarms_on_new_sites_were_not_measured(bool hasNew)
+    {
+        var (subjects, observations) = Synthetic.Build(40, 40, 300);
+        var g4b = subjects.FindIndex(s => s is { Group: SubjectGroup.ControlRandom, Subgroup: Subgroup.FrameNeutral });
+        subjects[g4b] = subjects[g4b] with { NewAtSelection = hasNew };
+
+        var text = EvaluationRunner.Run(new EvaluationConfig { BootstrapIterations = 100 }, EvaluationMode.Historical, subjects, observations,
+            new Signals.RandomSignal("yeni"), now: Synthetic.Now).ToText();
+
+        Assert.Equal(!hasNew, text.Contains(EvaluationReport.NewSitesNotMeasuredText, StringComparison.Ordinal));
+        Assert.Contains("geriye dönük test", text, StringComparison.Ordinal);
+        Assert.Contains("kör test değildir", text, StringComparison.Ordinal);
+    }
+
     // ---- E7: yapılandırma sınırları ----
 
     [Theory]
     [InlineData("""{"bootstrapIterations":20001}""")]
     [InlineData("""{"lockedWindowDays":366}""")]
+    [InlineData("""{"minCountForRates":9}""")]
+    [InlineData("""{"historicalBulletins":{"from":"2026/20","to":"2026/78"}}""")]
+    [InlineData("""{"signal":{"name":"sum","parts":["baseline","brand"]}}""")]
+    [InlineData("""{"signal":{"name":"baseline","parts":["baseline"]}}""")]
     [InlineData("""{"bilinmeyenAlan":1}""")]
     [InlineData("""{"signal":{"name":"random","seed":"x","fazla":1}}""")]
     [InlineData("""{"controlReference":7}""")]
@@ -158,7 +261,7 @@ public sealed class FindingsTests
         Assert.All(assignment.Subjects.Where(s => !s.IsPositive && s.ReferenceTime is not null), s => Assert.True(s.ReferenceTime <= now));
 
         var freeze = new DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero);
-        var config = new EvaluationConfig { FreezeDate = freeze };
+        var config = new EvaluationConfig { FreezeDate = freeze, LockedWindowDays = 28 }; // dar pencere: dışarıda kalan kontrol de olsun
         var split = Splitter.Split(assignment.Subjects, config);
         Assert.All(assignment.Subjects.Where(s => !s.IsPositive && s.ReferenceTime >= freeze),
             s => Assert.True(split.PartOf(s.Id) is SplitPart.Locked or SplitPart.Excluded));

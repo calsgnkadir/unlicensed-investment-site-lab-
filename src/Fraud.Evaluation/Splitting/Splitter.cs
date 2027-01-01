@@ -11,7 +11,7 @@ public enum SplitPart
     /// <summary>Geçmiş veri testi.</summary>
     Historical = 2,
 
-    /// <summary>Kilitli test (F, F + 28 gün).</summary>
+    /// <summary>Kilitli test [F, F + 120 gün].</summary>
     Locked = 3,
 
     /// <summary>Hiçbir bölmeye girmez (ör. aralık dışındaki bülten). Sayılır, kullanılmaz.</summary>
@@ -42,8 +42,8 @@ public sealed record SplitResult(
 /// </summary>
 /// <remarks>
 /// <list type="number">
-/// <item>Pozitif: Bülten 2026/1–18 → ayar, 2026/20–77 → geçmiş test, karar tarihi [F, F+28] → kilitli. Diğerleri dışarıda.</item>
-/// <item>Çerçeveli kontrol (K/N): Referansı [F, F+28] içindeyse kilitli; F'den sonraysa dışarıda. Değilse ilk
+/// <item>Pozitif: Bülten 2026/1–18 → ayar, 2026/20–77 → geçmiş test, karar tarihi [F, F+120] → kilitli. Diğerleri dışarıda.</item>
+/// <item>Çerçeveli kontrol (K/N): Referansı [F, F+120] içindeyse kilitli; F'den sonraysa dışarıda. Değilse ilk
 /// sertifika ayı M'deki pozitiflerin ayar : test oranıyla, küme özetine göre ayar ya da teste gider. M'de pozitif
 /// yoksa "eşleşmesiz" sayılır ve yalnızca ayara (yanlış alarm ayarı) girer. G4b bu orana girmez: referansı F'den önceyse hep
 /// ayardadır (7.3 madde 4), geçmiş teste hiç gitmez.</item>
@@ -112,7 +112,8 @@ public static class Splitter
 
         if (config.HistoricalBulletins.Contains(bulletin))
         {
-            return SplitPart.Historical;
+            // F sınırı pozitif için de geçerli: F'den sonraki bir karar, bülten numarası ne olursa olsun geriye dönük testte görünmez.
+            return config.FreezeDate is { } freeze && s.ReferenceTime >= freeze ? SplitPart.Excluded : SplitPart.Historical;
         }
 
         return InLockedWindow(s.ReferenceTime, config) ? SplitPart.Locked : SplitPart.Excluded;

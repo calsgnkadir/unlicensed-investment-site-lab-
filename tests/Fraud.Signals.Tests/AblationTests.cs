@@ -82,6 +82,22 @@ public sealed class AblationTests
         Assert.InRange(baseline.Recall.Rate!.Value, 0.4, 0.6);
     }
 
+    /// <summary>Kıyas satırı tabloda vardır, ama TOPLAM'ın hiçbir satırını değiştirmez.</summary>
+    [Fact]
+    public void Baseline_is_a_comparator_row_and_changes_no_sum()
+    {
+        var (subjects, observations) = Build();
+        ISignal[] parts = [new NumberedNameSignal(), new CertificateBurstSignal(30, 5)];
+
+        var without = Ablation.Run(Config(), subjects, observations, parts, Now);
+        var with = Ablation.Run(Config(), subjects, observations, parts, Now, SignalCatalog.Comparator());
+
+        Assert.Equal(["baseline (kıyas, toplama girmez)", .. without.Select(r => r.Variant)], with.Select(r => r.Variant));
+        Assert.Equal(Ablation.ToText(without).Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)),
+            Ablation.ToText(with).Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).Skip(1));
+        Assert.Null(with[0].AtFullThreshold);
+    }
+
     [Fact]
     public void Sum_adds_binary_parts()
     {
@@ -94,13 +110,13 @@ public sealed class AblationTests
     [Fact]
     public void Catalog_builds_configured_signals_and_requires_resources()
     {
-        var config = new SignalConfig { Name = "sum", Parts = ["baseline", "brand", "new-cert-lexicon", "cert-burst"] };
+        var config = new SignalConfig { Name = "sum", Parts = ["brand", "new-cert-lexicon", "cert-burst"] };
         Assert.True(SignalCatalog.NeedsBrands(config));
         Assert.True(SignalCatalog.NeedsLexicon(config));
         Assert.Throws<InvalidOperationException>(() => SignalCatalog.Create(config, new SignalResources(null, null)));
 
         var resources = new SignalResources(FinanceLexicon.Parse("yatirim\n"), BrandList.Create(["ornekbank"]));
-        Assert.Equal("sum(baseline+brand+new-cert-lexicon+cert-burst)", SignalCatalog.Create(config, resources).Name);
+        Assert.Equal("sum(brand+new-cert-lexicon+cert-burst)", SignalCatalog.Create(config, resources).Name);
 
         var single = new SignalConfig { Name = "baseline" };
         Assert.False(SignalCatalog.NeedsBrands(single)); // parçalar yalnızca "sum" ya da ablasyonda okunur
@@ -116,9 +132,13 @@ public sealed class AblationTests
     [Fact]
     public void Config_rejects_nested_or_random_parts_and_bad_numbers()
     {
-        Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["baseline", "sum"] }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["brand", "sum"] }.Validate());
         Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["random"] }.Validate());
-        Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["baseline", "baseline"] }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["brand", "brand"] }.Validate());
+        // Temel kelimeler toplama girmez (DECISIONS 2027-01-01 karar 3); tek başına çalışır.
+        Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = ["baseline", "brand"] }.Validate());
+        new SignalConfig { Name = "baseline" }.Validate();
+        Assert.Equal(["brand", "new-cert-lexicon", "cert-burst"], new SignalConfig().Parts);
         Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "sum", Parts = [] }.Validate());
         Assert.Throws<InvalidOperationException>(() => new SignalConfig { Name = "cert-burst", BurstMinCertificates = 1 }.Validate());
     }

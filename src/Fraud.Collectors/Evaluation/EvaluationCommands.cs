@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Fraud.Domain.DomainNames;
+using Fraud.Domain.Runs;
 using Fraud.Evaluation;
 using Fraud.Evaluation.Commitments;
 using Fraud.Evaluation.Model;
@@ -26,7 +27,7 @@ public static class EvaluationCommands
 
     /// <summary>
     /// <c>eval-run --mode Historical|Locked --config &lt;dosya&gt; [--controls &lt;csv&gt;] [--clusters &lt;csv&gt;]
-    /// [--commit &lt;sha&gt;] [--allow-rerun true --reason &lt;metin&gt;]</c>;
+    /// [--commit &lt;sha&gt;, Historical kipte isteğe bağlı] [--allow-rerun true --reason &lt;metin&gt;]</c>;
     /// <c>eval-run --mode Prospective --config &lt;dosya&gt; --commit &lt;sha&gt; --commitment &lt;açık dosya&gt; --opening &lt;açıklama dosyası&gt;</c>
     /// </summary>
     /// <param name="cdnAsns">RIPEstat CDN/bulut listesi. <paramref name="isAllowedIp"/> ile birlikte verilirse duyarlılık satırının
@@ -41,7 +42,10 @@ public static class EvaluationCommands
     /// atlayan kanca. Komut satırından erişilemez; <see cref="EvalRunAsync(FraudDbContext, IDomainNameNormalizer, IReadOnlyDictionary{string, string?}, TextWriter, CancellationToken, RepoContext?)"/>
     /// kancayı her zaman boş verir.
     /// </summary>
-    internal sealed record TestHooks(IReadOnlySet<string> PinnedTsaRoots, Func<string, (string Commit, DateTimeOffset Date)?> PinCommit, DateTimeOffset? Now = null);
+    /// <param name="BuildCommit">Test programının "derlendiği" commit: geçici test deposunun HEAD'i hiçbir zaman gerçek ikilininki olamaz.</param>
+    /// <param name="AfterLock">Kilitten hemen sonra, hesaptan önce çağrılır: "yarıda kesilme" böyle sınanır.</param>
+    internal sealed record TestHooks(IReadOnlySet<string> PinnedTsaRoots, Func<string, (string Commit, DateTimeOffset Date)?> PinCommit, DateTimeOffset? Now = null,
+        string? BuildCommit = null, Action? AfterLock = null);
 
     internal static async Task<int> EvalRunCoreAsync(
         FraudDbContext db, IDomainNameNormalizer normalizer, IReadOnlyDictionary<string, string?> args, TextWriter output,
@@ -80,6 +84,38 @@ public static class EvaluationCommands
             return await LockedRunOrchestrator.RunAsync(repo, mode, configPath, args, output, cancellationToken).ConfigureAwait(false);
         }
 
+        // Geriye dönük kipin kapısı (DECISIONS 2027-01-01): Dondurulmuş değer yoksa kurallar hâlâ değişebilir; sonuç görülüp kural
+        // değiştirilmesin. Ablasyon aynı kapıdan geçer.
+        if (mode == EvaluationMode.Historical && config.Frozen is null)
+        {
+            await output.WriteLineAsync("Geriye dönük test başlamadı: yapılandırmada frozen bloğu yok. Önce eval-threshold ve dondurma commit'i gerekir.")
+                .ConfigureAwait(false);
+            return 64;
+        }
+
+        // Kaynak denetimi üç kipte de aynı: HEAD, temiz ağaç, izlenen yapılandırma, ikilinin commit'i. İleriye dönük kipin kancalı
+        // testleri git deposu kurmaz.
+        string? commit = null;
+        if (mode != EvaluationMode.Prospective || testHooks is null)
+        {
+            // Geriye dönük kipte --commit isteğe bağlıdır; verilmezse HEAD yazılır. Ağaç temiz olduğu için kod odur.
+            var claimed = Arg(args, "commit") ?? (mode == EvaluationMode.Historical ? repo.HeadCommit() : null);
+            commit = await CheckFrozenStateAsync(repo, configPath, claimed, output, testHooks?.BuildCommit).ConfigureAwait(false);
+            if (commit is null)
+            {
+                return 64;
+            }
+        }
+
+        var configDigest = Convert.ToHexStringLower(SHA256.HashData(configBytes));
+
+        // Test daha önce bittiyse ağır işlerden önce söylenir. Tablolar yoksa (migration çalışmadıysa) da burada, kilitten önce durur.
+        if (mode == EvaluationMode.Locked && await LockedRunStore.FinishedProblemAsync(db, repo, cancellationToken).ConfigureAwait(false) is { } finished)
+        {
+            await output.WriteLineAsync("Test başlamadı (yeni hak yok): " + finished).ConfigureAwait(false);
+            return 2;
+        }
+
         // Sinyal kaynakları (sözlük, marka listesi) kilitten ÖNCE okunur: eksik dosya ya da tutmayan özet tek hakkı harcamasın.
         // Kilitli kipte bu satır temiz worktree'deki iç çalıştırmada işler (S1: liste orada G1 taahhüdünden üretilir).
         // Dondurulmuş değer varsa geçmiş veri testi de marka listesini dosyadan değil taahhütten alır: eşik o listeyle hesaplandı.
@@ -116,35 +152,14 @@ public static class EvaluationCommands
             return 2;
         }
 
-        LockedRunTicket? ticket = null;
+        (IReadOnlySet<string> Ids, DateTimeOffset Time)? committed = null;
         if (mode == EvaluationMode.Locked)
         {
-            if (await CheckFrozenStateAsync(repo, configPath, Arg(args, "commit"), output).ConfigureAwait(false) is not { } commit)
-            {
-                return 64;
-            }
-
-            // E8: Kilit git'in ortak klasöründe (worktree'ler aynı dosyayı görür). Eski sürümün depo içindeki kaydı varsa
-            // önce yeni konuma taşınır; böylece --allow-rerun ile bile ikinci çalıştırma "ilk" görünmez.
-            var lockPath = repo.LockFilePath();
-
-            // Kilit test verisi yüklenmeden önce alınır: Yarıda kesilen çalıştırma da "kullanıldı" sayılır.
-            ticket = LockedRunGuard.AcquireWithLegacy(
-                lockPath, repo.PrivatePath(config.LockFile), Convert.ToHexStringLower(SHA256.HashData(configBytes)), commit,
-                DateTimeOffset.UtcNow, allowRerun: Arg(args, "allow-rerun") == "true", rerunReason: Arg(args, "reason"),
-                brandListSha256: loaded.DomesticBrandsSha256);
-            await WriteAnchorInstructionsAsync(lockPath, output, cancellationToken).ConfigureAwait(false);
+            return await RunLockedAsync().ConfigureAwait(false);
         }
 
-        (IReadOnlySet<string> Ids, DateTimeOffset Time)? committed = null;
         if (mode == EvaluationMode.Prospective)
         {
-            // E13: İç kipte de aynı kaynak ve ikili denetimi (HEAD, temiz ağaç, yok sayılan dosya yok, ikilinin +sha'sı).
-            if (testHooks is null && await CheckFrozenStateAsync(repo, configPath, Arg(args, "commit"), output).ConfigureAwait(false) is null)
-            {
-                return 64;
-            }
-
             // E10: Taahhüt anı doğrulanmış RFC 3161 damgasından gelir. Doğrulanamazsa veri bile yüklenmez, sonuç basılmaz.
             committed = await ReadCommittedAsync(
                 args, config, repo, testHooks?.PinnedTsaRoots ?? PinnedTsaRoots.Default, testHooks?.PinCommit ?? repo.PinCommit,
@@ -155,37 +170,110 @@ public static class EvaluationCommands
             }
         }
 
-        // Geçmiş veri testi kesimdeki veriyle çalışır. Kilitli test bugünkü veriyi de okur (yeni pozitifler, kontrollerin F'den sonraki
-        // sertifikaları), ama birim listesi FrozenInputs.LockedSubjects ile kurulur: F'den sonraki kontrol üyesi girmez.
-        var data = await loader.LoadAsync(
-            Arg(args, "clusters"), config.ArchiveKnownDelay, mode == EvaluationMode.Prospective, cancellationToken,
-            asOf: mode == EvaluationMode.Historical ? config.DataCutoff : null).ConfigureAwait(false);
-        if (mode == EvaluationMode.Locked)
+        if (mode == EvaluationMode.Historical)
         {
-            data = LockedData(config, atCutoff!, data);
+            // Her çalıştırma sonuçtan ÖNCE kaydedilir: beğenilmeyen bir sonuç kayıtsız kalamaz.
+            db.EvaluationRuns.Add(EvaluationRun.ForHistorical(DateTimeOffset.UtcNow, commit!, configDigest, config.Signal.Ablation));
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var c = data.Counts;
-        await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-            $"Yüklendi{(usesCutoff ? " (veri kesimine kadar)" : string.Empty)}: pozitif={c.Positives}, kontrol={c.Controls}, reddedilen kontrol satırı={c.ControlsRejected}, pozitifle çakışan (E01)={c.ControlsOverlappingPositives}, sertifika={c.Certificates}, arşiv={c.Archives}, dns={c.DnsRows}"))
-            .ConfigureAwait(false);
+        await output.WriteAsync(await ReportTextAsync(ticket: null).ConfigureAwait(false)).ConfigureAwait(false);
+        return 0;
 
-        if (config.Signal.Ablation)
+        // Kilitli test: kilit → hesap (bellekte) → saklama → ekran. Sıranın nedeni LockedRunStore'da.
+        async Task<int> RunLockedAsync()
         {
-            // Yalnızca geçmiş veri testi (ValidateFor bunu zorunlu kılar). Her satır aynı bölme ve eşik kuralıyla çalışır.
-            // Kesim varsa "şimdi" kesimdir; o zaman "sum" sinyalinin TOPLAM satırı yukarıda denetlenen eşikle aynı eşiği bulur.
-            var rows = Ablation.Run(config, data.Subjects, data.Observations, SignalCatalog.Parts(config.Signal, resources), usesCutoff ? config.DataCutoff : null);
-            await output.WriteAsync(Ablation.ToText(rows)).ConfigureAwait(false);
-            return 0;
+            try
+            {
+                if (!await LockedRunStore.TryHoldAsync(db, cancellationToken).ConfigureAwait(false))
+                {
+                    await output.WriteLineAsync("Test başlamadı: kilitli test şu anda başka bir süreçte çalışıyor.").ConfigureAwait(false);
+                    return 75;
+                }
+
+                // Yukarıdaki denetimle bu kilit arasında başka bir süreç testi bitirmiş olabilir.
+                if (await LockedRunStore.FinishedProblemAsync(db, repo, cancellationToken).ConfigureAwait(false) is { } finishedMeanwhile)
+                {
+                    await output.WriteLineAsync("Test başlamadı (yeni hak yok): " + finishedMeanwhile).ConfigureAwait(false);
+                    return 2;
+                }
+
+                // E8: Kilit git'in ortak klasöründe (worktree'ler aynı dosyayı görür). Eski sürümün depo içindeki kaydı varsa önce
+                // yeni konuma taşınır. Kilit, test verisi yüklenmeden ÖNCE alınır: yarıda kesilen deneme de sayılır.
+                var lockPath = repo.LockFilePath();
+                LockedRunTicket ticket;
+                try
+                {
+                    ticket = LockedRunGuard.AcquireWithLegacy(
+                        lockPath, repo.PrivatePath(config.LockFile), configDigest, commit!, DateTimeOffset.UtcNow,
+                        allowRerun: Arg(args, "allow-rerun") == "true", rerunReason: Arg(args, "reason"), brandListSha256: loaded.DomesticBrandsSha256,
+                        resumable: true, // saklanmış rapor olmadığı hemen yukarıda denetlendi
+                        databaseRuns: await LockedRunStore.AttemptsAsync(db, cancellationToken).ConfigureAwait(false));
+                }
+                catch (LockedRunAlreadyUsedException ex)
+                {
+                    await output.WriteLineAsync("Test başlamadı: " + ex.Message).ConfigureAwait(false);
+                    return 2;
+                }
+
+                if (!await LockedRunStore.TryAddAttemptAsync(db, ticket, cancellationToken).ConfigureAwait(false))
+                {
+                    await output.WriteLineAsync("Test başlamadı: kilitli test aynı anda başka bir süreçte başladı.").ConfigureAwait(false);
+                    return 2;
+                }
+
+                testHooks?.AfterLock?.Invoke();
+                var text = await ReportTextAsync(ticket).ConfigureAwait(false);
+                if (!await LockedRunStore.TryStoreReportAsync(db, repo, ticket, text, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false))
+                {
+                    await output.WriteLineAsync("Sonuç basılmadı: başka bir süreç kilitli testin raporunu daha önce sakladı.").ConfigureAwait(false);
+                    return 2;
+                }
+
+                await WriteAnchorInstructionsAsync(lockPath, output, cancellationToken).ConfigureAwait(false);
+                await output.WriteLineAsync("Rapor saklandı: " + repo.LockedReportPath()).ConfigureAwait(false);
+                await output.WriteAsync(text).ConfigureAwait(false);
+                return 0;
+            }
+            finally
+            {
+                await LockedRunStore.ReleaseAsync(db).ConfigureAwait(false);
+            }
         }
 
-        EvaluationReport report;
-        if (committed is { } commitment)
+        // Raporun tamamı bellekte kurulur; bu fonksiyon ekrana hiçbir şey yazmaz.
+        async Task<string> ReportTextAsync(LockedRunTicket? ticket)
         {
-            report = EvaluationRunner.RunProspective(config, data.Subjects, data.Observations, commitment.Ids, commitment.Time);
-        }
-        else
-        {
+            // Geriye dönük test kesimdeki veriyle çalışır. Kilitli test bugünkü veriyi de okur: yeni pozitifler ve kesimdeki kontrollerin
+            // F'den sonraki sertifikaları. Kontroller de pozitifler gibi 7 günde bir yenilenir (CollectionRunner), yani bu sertifikalar
+            // iki grupta da vardır. Birim listesi FrozenInputs.LockedSubjects ile kurulur: F'den sonra eklenen kontrol ÜYESİ girmez.
+            var data = await loader.LoadAsync(
+                Arg(args, "clusters"), config.ArchiveKnownDelay, mode == EvaluationMode.Prospective, cancellationToken,
+                asOf: mode == EvaluationMode.Historical ? config.DataCutoff : null).ConfigureAwait(false);
+            if (mode == EvaluationMode.Locked)
+            {
+                data = LockedData(config, atCutoff!, data);
+            }
+
+            var c = data.Counts;
+            var loadedLine = string.Create(CultureInfo.InvariantCulture,
+                $"Yüklendi{(usesCutoff ? " (veri kesimine kadar)" : string.Empty)}: pozitif={c.Positives}, kontrol={c.Controls}, reddedilen kontrol satırı={c.ControlsRejected}, pozitifle çakışan (E01)={c.ControlsOverlappingPositives}, sertifika={c.Certificates}, arşiv={c.Archives}, dns={c.DnsRows}")
+                + Environment.NewLine;
+
+            if (config.Signal.Ablation)
+            {
+                // Yalnızca geriye dönük test (ValidateFor bunu zorunlu kılar). Her satır aynı bölme ve eşik kuralıyla çalışır. "Şimdi"
+                // kesimdir; bu yüzden "sum" sinyalinin TOPLAM satırı yukarıda denetlenen eşikle aynı eşiği bulur.
+                var rows = Ablation.Run(config, data.Subjects, data.Observations, SignalCatalog.Parts(config.Signal, resources), config.DataCutoff,
+                    SignalCatalog.Comparator());
+                return loadedLine + Ablation.ToText(rows);
+            }
+
+            if (committed is { } commitment)
+            {
+                return loadedLine + EvaluationRunner.RunProspective(config, data.Subjects, data.Observations, commitment.Ids, commitment.Time).ToText();
+            }
+
             // Duyarlılık satırının küme kuralı (DECISIONS 2026-11-25 madde 2) ağ kenarlarını da kullanır. Ağ kayıtları
             // net-describe'daki yükleyiciyle okunur; her pozitif yalnızca karar gününden önce sorgulanmış kaydı görür.
             Func<Subject, NetworkProfile>? profileOf = null;
@@ -196,17 +284,14 @@ public static class EvaluationCommands
                 profileOf = new NetworkIndex(network).ProfileOf;
             }
 
-            report = EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket,
-                // Geçmiş testin "şimdi"si kesimdir (kontrol referansı kesimi aşmasın); kilitli testinki bugündür.
-                now: mode == EvaluationMode.Historical ? config.DataCutoff : null, networkProfileOf: profileOf, calibration: calibration);
+            return loadedLine + EvaluationRunner.Run(config, mode, data.Subjects, data.Observations, signal, ticket,
+                // Geriye dönük testin "şimdi"si kesimdir (kontrol referansı kesimi aşmasın); kilitli testinki bugündür.
+                now: mode == EvaluationMode.Historical ? config.DataCutoff : testHooks?.Now, networkProfileOf: profileOf, calibration: calibration).ToText();
         }
-
-        await output.WriteAsync(report.ToText()).ConfigureAwait(false);
-        return 0;
     }
 
     /// <summary>
-    /// Kilitli testin penceresi [F, F+28] dolmadan çalıştırılırsa nedeni, doluysa <c>null</c>. Erken çalıştırma tek hakkı yarım
+    /// Kilitli testin penceresi [F, F+120] dolmadan çalıştırılırsa nedeni, doluysa <c>null</c>. Erken çalıştırma tek hakkı yarım
     /// pencereyle harcardı. Bitiş anı pencereye dahildir (<see cref="Fraud.Evaluation.Splitting.Splitter"/>), o yüzden eşitlik de erkendir.
     /// </summary>
     internal static string? LockedWindowOpenProblem(EvaluationConfig config, DateTimeOffset now)
@@ -422,7 +507,7 @@ public static class EvaluationCommands
         }
         else if (!repo.IsClean())
         {
-            problem = "Çalışma ağacı temiz değil (git status). Kilitli test yalnızca commit edilmiş kodla çalışır.";
+            problem = "Çalışma ağacı temiz değil (git status). Ölçüm yalnızca commit edilmiş kodla çalışır.";
         }
         else if (repo.IgnoredSourcePaths() is not { Count: 0 } ignored)
         {
@@ -438,7 +523,7 @@ public static class EvaluationCommands
             return commit;
         }
 
-        await output.WriteLineAsync("Kilitli test başlamadı (kilit alınmadı): " + problem).ConfigureAwait(false);
+        await output.WriteLineAsync("Test başlamadı (kilit alınmadı): " + problem).ConfigureAwait(false);
         return null;
     }
 
@@ -447,16 +532,17 @@ public static class EvaluationCommands
     /// olmalı. İkilideki "+sha" ancak bu geçici, temiz worktree'den derlenmişse güvenilir sayılır; o yüzden iç kip yalnızca
     /// geçici worktree'de ve oradan derlenmiş programla çalışır (<see cref="LockedRunOrchestrator"/>).
     /// </summary>
-    private static async Task<string?> CheckFrozenStateAsync(RepoContext repo, string configPath, string? commit, TextWriter output)
+    private static async Task<string?> CheckFrozenStateAsync(
+        RepoContext repo, string configPath, string? commit, TextWriter output, string? buildCommit)
     {
         if (await CheckSourceStateAsync(repo, configPath, commit, output).ConfigureAwait(false) is not { } checkedCommit)
         {
             return null;
         }
 
-        if (!string.Equals(RepoContext.BuildCommit(), checkedCommit, StringComparison.Ordinal))
+        if (!string.Equals(buildCommit ?? RepoContext.BuildCommit(), checkedCommit, StringComparison.Ordinal))
         {
-            await output.WriteLineAsync("Kilitli test başlamadı (kilit alınmadı): Çalışan programın derlendiği commit HEAD ile aynı değil ya da bilinmiyor.")
+            await output.WriteLineAsync("Test başlamadı (kilit alınmadı): Çalışan programın derlendiği commit HEAD ile aynı değil ya da bilinmiyor.")
                 .ConfigureAwait(false);
             return null;
         }
@@ -550,8 +636,9 @@ public static class EvaluationCommands
     }
 
     /// <summary>
-    /// Dış çapa (E8): Kilit dosyası yereldir; depo başka bir klasöre klonlanınca kilit görünmez. Kilit alınır alınmaz
-    /// kaydın özeti ve onu commit edip damgalamak için gereken komutlar yazdırılır; damga isteği (.tsq) da yazılır.
+    /// Dış çapa (E8): Kilit dosyası yereldir, veritabanı da bizimdir; "bir kez çalıştı" dışarıdan ancak böyle kanıtlanır. Rapor
+    /// saklandıktan sonra, ekrana basılmadan önce yazılır: Yarıda kesilen deneme commit'lenseydi HEAD değişir ve sürdürülemezdi.
+    /// Kaydın özeti ve onu commit edip damgalamak için gereken komutlar yazdırılır; damga isteği (.tsq) da yazılır.
     /// </summary>
     private static async Task WriteAnchorInstructionsAsync(string lockPath, TextWriter output, CancellationToken cancellationToken)
     {

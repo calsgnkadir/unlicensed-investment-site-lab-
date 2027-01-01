@@ -14,7 +14,8 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
    - Aynı bülten ya da küme iki tarafa düşerse bileşenin tamamı ayara taşınır.
    - Ayardaki bir birimle aynı bileşende olan hiçbir birim, dışarıda kalmış olsa bile, ileriye dönük teste girmez.
    - İlk sertifikası bilinmeyen birim iki tarafta da dışarıda kalır.
-   - F'den sonraki kontrol yalnızca kilitli pencereye girebilir.
+   - Kilitli pencere [F, F+120]'dir (`lockedWindowDays`, DECISIONS 2027-01-01). F'den sonraki kontrol yalnızca bu pencereye girebilir.
+   - F'den sonraki bir karar, bülten numarası ne olursa olsun geriye dönük teste girmez.
    - Referansı F'den önce olan G4b üyesi hep ayardadır, geçmiş teste gitmez (yöntem 7.3 madde 4).
 3. **Eşik** (`Running/ThresholdCalibration.cs`; seçim kuralı `Running/Predictor.cs`, `ThresholdSelector`)
    - Yalnızca ayar bölmesindeki G4 kontrollerinden seçilir. G3 yalnızca betimleyicidir: ham sayı yazılır, yanlış alarm oranı hesaplanmaz (karar 2026-12-25).
@@ -41,7 +42,14 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
   - f = 0 ise PPV yazılmaz.
 - Günlük yanlış alarm (yalnızca Çerçeve N) = f × günlük yeni alan adı sayısı. `DailyNewDomains` ölçülmeden bu değer yazılmaz.
 - Erken uyarı = karar tarihi − ilk alarm (gün). Ortanca, en az ve en çok değer yalnızca 10 ve daha fazla yakalanan pozitifte verilir.
-- 10'dan az birimde oran, aralık ve precision verilmez, yalnızca ham sayı yazılır. 5'ten küçük her sayı `<5` olarak basılır.
+- 10'dan az birimde oran, aralık ve precision verilmez, yalnızca ham sayı yazılır. Bu sınır ayarla düşürülemez.
+- Az sayılar (DECISIONS 2027-01-01 karar 4):
+  - Genel recall ve her kontrol tabakası ham sayıyı hep gösterir. 5'ten az alarmda tek yönlü %95 kesin (Clopper-Pearson) üst sınır
+    eklenir: `2/300, en fazla %2,1` (`Metrics/ExactBound.cs`).
+  - Geriye dönük recall hep aralığıyla yazılır. 0/n ve n/n'de bootstrap aralığı tek noktaya çöktüğü için kesin sınır da yazılır.
+  - İstisna: 5'ten az **üyeli** kontrol tabakası `<5` kalır; sayı tek bir siteyi ele verirdi.
+  - Alt kırılımlarda ve ağ tablolarında küçük hücre kuralı sürer. Alt gruplardan birinin hücresi küçükse hiçbirinin sayısı yazılmaz:
+    genel sayı bilindiği için gizlenen hücre çıkarmayla bulunurdu.
 
 ## "Ne zaman bilinir" kuralı (`Model/Observation.cs`, `KnownAtPolicy`)
 
@@ -56,6 +64,8 @@ Bu bir yatırım tavsiyesi değildir. "Pozitif", "SPK erişim engeli listesinde"
 Örnek dosya: `evaluation.example.json`.
 
 - Bilinmeyen alan reddedilir.
+- `historicalBulletins.to` 2026/77'yi aşamaz. Bu sınır kodda sabittir.
+- `baseline` toplamın parçası olamaz; tek başına çalışır ve ablasyona kıyas satırı olarak kendiliğinden eklenir.
 - Sayı olarak yazılmış enum reddedilir.
 - Dosya en fazla 64 KB olabilir.
 - Bootstrap tekrar sayısı en fazla 20.000, pencere en fazla 365 gün olabilir.
@@ -75,7 +85,8 @@ dotnet run --project src/Fraud.Collectors -- eval-threshold --config <dosya>
 - Bastığı dört değer `frozen` alanına yazılır: `threshold`, `rulesSha256`, `tuningInputsSha256`, `otherInputsSha256`.
 - `dataCutoff` varsa yalnızca o ana kadar sisteme girmiş kayıtlar kullanılır (`observed_at`, üyede `assigned_at`). Sonradan gelen satır eşiği ve özeti değiştirmez.
 - `frozen` varken sinyal ya da bir parametre değişirse dosya okunurken hata verilir.
-- Kilitli test dört değeri kilitten **önce** yeniden hesaplar. Biri tutmazsa durur ve hak harcanmaz. Geçmiş veri testi de `frozen` varsa aynı denetimden geçer, aynı eşikle ve kesimdeki veriyle çalışır.
+- Kilitli test dört değeri kilitten **önce** yeniden hesaplar. Biri tutmazsa durur ve hak harcanmaz. Geriye dönük test de aynı denetimden geçer, aynı eşikle ve kesimdeki veriyle çalışır.
+- **Geriye dönük testin kapısı** (ablasyon dahil): `frozen` bloğu, git'te izlenen yapılandırma, temiz depo ve HEAD'den derlenmiş program zorunludur. Her çalıştırma, sonuçtan önce `evaluation_runs` tablosuna yazılır (zaman, commit, yapılandırma özeti, ablasyon mu). Bültenler elle okunduğu için rapor bunun kör test olmadığını yazar.
 - Kilitli teste F'den sonra eklenen kontrol üyesi girmez (`Running/FrozenInputs.cs`, `LockedSubjects`).
 - Sınır: Sinyal **kodunun** değişmesini özet görmez, commit gösterir. Silinen satır ya da eski tarihli `observed_at` ile elle eklenen satır özeti bozar ve kilitli test durur.
 
@@ -117,9 +128,17 @@ Her iki aşamada da depo kökü `git rev-parse --show-toplevel` çıktısıyla a
 4. Yapılandırma dosyası depoda izleniyor. Bu yüzden özeti, dondurulmuş commit'teki dosyanın özetidir.
 5. (Yalnızca iç kip) Program geçici worktree'nin içinden derlenmiş ve derlendiği commit (`AssemblyInformationalVersion` içindeki `+sha`) HEAD ile aynı.
 
-Kilit dosyası git ortak klasöründe, `CreateNew` ile ve test verisi yüklenmeden önce yazılır. Kilitten önce yalnızca kesimdeki veri okunur ve dondurulmuş değerler denetlenir. Yarıda kesilen çalıştırma da "kullanıldı" sayılır. İkinci çalıştırma yalnızca `--allow-rerun true --reason "..."` ile olur; bu durumda rapor "YENİDEN ÇALIŞTIRMA" diye başlar.
+Sonra sırayla (`LockedRunStore`, `LockedRunGuard`):
 
-**Zorunlu dış çapa:** Kilit dosyası yereldir. Depo başka bir klasöre klonlanırsa kilit görünmez. Bu yüzden komut, kilidi alır almaz şunları yapar:
+1. **Bitmiş mi?** Veritabanında rapor, `.git/fraud-lab/locked-run-report.txt` ya da HEAD'deki `docs/LOCKED_RUNS.txt` içinde bir `locked-run` satırı varsa komut reddeder ve raporun yerini söyler. `--allow-rerun` bunu aşamaz.
+2. **Pencere dolmuş mu?** F+120 geçmeden durur, hak harcanmaz.
+3. **Kilit.** PostgreSQL danışma kilidi alınır (aynı anda tek süreç). Sonra deneme, kilit dosyasına ve `evaluation_runs` tablosuna yazılır. Aynı veritabanına bağlanan her kopya bu kaydı görür.
+4. **Hesap.** Rapor bellekte kurulur, ekrana hiçbir şey yazılmaz.
+5. **Saklama.** Önce veritabanı, sonra dosya. **Ekrana basma en sonda.**
+
+Yarıda kesilirse: Saklanmış rapor yoksa kimse sonuç görmemiştir. Aynı commit ve aynı yapılandırma özetiyle sürdürülür; her deneme sayılır ve sayı raporda yazar. Commit ya da yapılandırma değiştiyse yalnızca `--allow-rerun true --reason "..."` ile çalışır ve rapor "YENİDEN ÇALIŞTIRMA" diye başlar. Rapor veritabanına yazılıp dosyaya yazılamadıysa sonraki çağrı dosyayı veritabanından yazar, hesap yapmaz.
+
+**Zorunlu dış çapa:** Dosya da veritabanı da bizimdir; ikisi de silinebilir. Bu yüzden komut, raporu sakladıktan sonra ve ekrana basmadan önce şunları yapar:
 
 - Kilit kaydının SHA-256 özetini ekrana basar.
 - Özeti `docs/LOCKED_RUNS.txt` dosyasına ekleyip commit etmek için gereken komutu yazar.

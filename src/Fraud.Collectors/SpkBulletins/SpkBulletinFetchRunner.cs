@@ -25,6 +25,12 @@ public sealed record SpkFetchSummary(
     string? Problem,
     int OverlongLinks = 0)
 {
+    /// <summary>Sunucu yavaşlattı ya da cevap veremedi: O gün başka istek atılmaz (öteki yıl da okunmaz).</summary>
+    public bool ServerTrouble { get; init; }
+
+    /// <summary>Ocakta yeni yılın liste sayfası açıldı ama bülten yok: hata değil, henüz bülten çıkmamış.</summary>
+    public bool NewYearNotOpen { get; init; }
+
     public bool IsClean => Problem is null && Failed == 0 && !StoppedEarly;
 }
 
@@ -36,6 +42,8 @@ public sealed record SpkFetchSummary(
 /// <list type="bullet">
 /// <item>Günde bir kez (Türkiye günü): Bugün <c>collection_log</c>'da bu kaynağın bir satırı varsa hiç istek atılmaz.
 /// Başarısız bir çalışma da sayılır; böylece hata gününde sunucu tekrar tekrar yoklanmaz.</item>
+/// <item>Yılbaşı: Ocakta varsayılan çalıştırma önce eski yılı, sonra yeni yılı okur. Yoksa eski yılın son bültenleri (ve inemeyen
+/// PDF'leri) 31 Aralık'tan sonra hiç alınmazdı. İkisi aynı günlük haktır ve aynı istek aralığıyla gider.</item>
 /// <item>Aynı anda tek süreç: PostgreSQL kaynak kilidi (<see cref="NetworkSourceLock"/>), ötekilerle aynı yöntem.</item>
 /// <item>Hız: İstekler arası en az 5 saniye. Bu sınır çekicinin altındaki işleyicide (yönlendirmeler dahil) uygulanır.</item>
 /// <item>Geçici hata (429, 5xx, zaman aşımı, bağlantı): bir kez beklenip yeniden denenir; yine olmazsa o gün bırakılır.</item>
@@ -55,8 +63,18 @@ public sealed class SpkBulletinFetchRunner(
 
     private static readonly string[] HtmlTypes = ["text/html", "application/xhtml+xml"];
 
+    /// <summary>Varsayılan çalıştırma: bu yıl; ocakta önce geçen yıl.</summary>
+    public Task<SpkFetchSummary> RunCurrentAsync(bool allPages, CancellationToken cancellationToken)
+    {
+        var today = TurkeyToday();
+        return RunYearsAsync(today.Month == 1 ? [today.Year - 1, today.Year] : [today.Year], allPages, cancellationToken);
+    }
+
     /// <param name="allPages">Bütün liste sayfaları ve son bültenlerin içerik denetimi (haftada bir önerilir). İlk çalıştırmada kendiliğinden açıktır.</param>
-    public async Task<SpkFetchSummary> RunAsync(int year, bool allPages, CancellationToken cancellationToken)
+    public Task<SpkFetchSummary> RunAsync(int year, bool allPages, CancellationToken cancellationToken) =>
+        RunYearsAsync([year], allPages, cancellationToken);
+
+    private async Task<SpkFetchSummary> RunYearsAsync(int[] years, bool allPages, CancellationToken cancellationToken)
     {
         await using var held = await sourceLock.TryAcquireAsync(Source, cancellationToken).ConfigureAwait(false);
         if (held is null)
@@ -69,11 +87,34 @@ public sealed class SpkBulletinFetchRunner(
             return Empty() with { SkippedToday = true };
         }
 
+        // Tablo bomboşsa toplayıcının kendisi yenidir: gördüğü her bülten geriye dönük kayıttır.
+        var collectorIsNew = !await db.SpkBulletins.AnyAsync(cancellationToken).ConfigureAwait(false);
+        var total = Empty();
+        foreach (var year in years)
+        {
+            var one = await FetchYearAsync(year, allPages, collectorIsNew, cancellationToken).ConfigureAwait(false);
+            total = Add(total, one);
+            if (one.ServerTrouble)
+            {
+                break;
+            }
+        }
+
+        return total;
+    }
+
+    private async Task<SpkFetchSummary> FetchYearAsync(int year, bool allPages, bool collectorIsNew, CancellationToken cancellationToken)
+    {
         var known = await db.SpkBulletins.Where(b => b.Year == year).ToDictionaryAsync(b => b.Sequence, cancellationToken).ConfigureAwait(false);
         var firstRun = known.Count == 0;
         var scanAll = allPages || firstRun;
         var maxKnown = known.Count == 0 ? 0 : known.Keys.Max();
         var now = time.GetUtcNow();
+        // Ocakta yeni yılın ilk bültenleri: Yıl yeni olduğu için hiç kayıt yoktur, toplayıcı yeni olduğu için değil. Bunlar yalnızca
+        // liste tarihi eskiyse geriye dönük sayılır. Başka bir zamanda ilk kez okunan bir yıl ise bütünüyle geriye dönüktür.
+        var today = TurkeyToday();
+        var yearJustStarted = firstRun && today.Month == 1 && today.Year == year;
+        var backfillAll = firstRun && (collectorIsNew || !yearJustStarted);
 
         // 1) Liste sayfaları.
         var listed = new Dictionary<int, ListedBulletin>();
@@ -97,7 +138,7 @@ public sealed class SpkBulletinFetchRunner(
                     break;
                 }
 
-                return Empty() with { ListPages = pages, StoppedEarly = true, Problem = "Liste sayfası " + page + " okunamadı: " + kind };
+                return Empty() with { ListPages = pages, StoppedEarly = true, ServerTrouble = IsTransient(kind), Problem = year + " liste sayfası " + page + " okunamadı: " + kind };
             }
 
             var parsed = SpkListingParser.Parse(DecodeHtml(result), url, year, SpkBulletinOptions.AllowedHosts);
@@ -113,7 +154,7 @@ public sealed class SpkBulletinFetchRunner(
             var fresh = parsed.Bulletins.Where(b => listed.TryAdd(b.Sequence, b)).ToList();
             if (parsed.Bulletins.Count == 0)
             {
-                if (page == 1)
+                if (page == 1 && !yearJustStarted)
                 {
                     // Hiç bağlantı yok: Sayfa yapısı değişmiş olabilir. Sessizce "yeni bülten yok" denmez.
                     await LogAsync(started, result.HttpStatus, attempts, CollectionOutcome.Error, CollectionErrorKind.InvalidResponse, 0, 0, cancellationToken)
@@ -122,6 +163,11 @@ public sealed class SpkBulletinFetchRunner(
                 }
 
                 await LogAsync(started, result.HttpStatus, attempts, CollectionOutcome.Empty, CollectionErrorKind.None, 0, 0, cancellationToken).ConfigureAwait(false);
+                if (page == 1)
+                {
+                    return Empty() with { ListPages = pages, OverlongLinks = overlong, NewYearNotOpen = true };
+                }
+
                 break;
             }
 
@@ -150,7 +196,7 @@ public sealed class SpkBulletinFetchRunner(
                 continue;
             }
 
-            var bulletin = new SpkBulletin(item.Year, item.Sequence, item.Url, item.ListingDate, now, IsBackfill(firstRun, item.ListingDate, now));
+            var bulletin = new SpkBulletin(item.Year, item.Sequence, item.Url, item.ListingDate, now, IsBackfill(backfillAll, item.ListingDate, now));
             db.SpkBulletins.Add(bulletin);
             known.Add(item.Sequence, bulletin);
             added++;
@@ -195,7 +241,7 @@ public sealed class SpkBulletinFetchRunner(
                 if (PoliteHttpStop(kind))
                 {
                     // Sunucu bizi yavaşlattı ya da hata veriyor: Kalan bültenler ertesi güne kalır.
-                    return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: true) with { OverlongLinks = overlong };
+                    return Summary(pages, listed.Count, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly: true) with { OverlongLinks = overlong, ServerTrouble = true };
                 }
 
                 continue;
@@ -219,14 +265,18 @@ public sealed class SpkBulletinFetchRunner(
     }
 
     /// <summary>
-    /// Geriye dönük kayıt: ilk çalıştırma ya da liste tarihinden 1 günden fazla sonra görülen bülten.
+    /// Geriye dönük kayıt: ilk kez okunan eski bir liste (<paramref name="backfillAll"/>) ya da liste tarihinden 1 günden fazla sonra görülen bülten.
     /// Bu kayıtlarda "ilk görülme" yayın zamanı hakkında bir şey söylemez.
     /// </summary>
-    public static bool IsBackfill(bool firstRun, DateOnly? listingDate, DateTimeOffset firstSeenAt)
+    public static bool IsBackfill(bool backfillAll, DateOnly? listingDate, DateTimeOffset firstSeenAt)
     {
-        var seenDay = DateOnly.FromDateTime(firstSeenAt.ToOffset(Fraud.Evaluation.Model.DayGrid.TurkeyOffset).DateTime);
-        return firstRun || (listingDate is { } d && d < seenDay.AddDays(-1));
+        var seenDay = TurkeyDay(firstSeenAt);
+        return backfillAll || (listingDate is { } d && d < seenDay.AddDays(-1));
     }
+
+    private DateOnly TurkeyToday() => TurkeyDay(time.GetUtcNow());
+
+    private static DateOnly TurkeyDay(DateTimeOffset at) => DateOnly.FromDateTime(at.ToOffset(Fraud.Evaluation.Model.DayGrid.TurkeyOffset).DateTime);
 
     /// <summary>İçerik değiştiyse eski dosya silinmez, özetli adla yanına taşınır. Yazma geçici dosya üzerinden yapılır.</summary>
     private async Task SaveFileAsync(SpkBulletin bulletin, string? previousSha, byte[] body, CancellationToken cancellationToken)
@@ -322,4 +372,15 @@ public sealed class SpkBulletinFetchRunner(
     private static SpkFetchSummary Summary(
         int pages, int listed, int added, int urlChanged, int downloaded, int notModified, int changed, int failed, int gaps, bool stoppedEarly) =>
         new(false, false, pages, listed, added, urlChanged, downloaded, notModified, changed, failed, gaps, stoppedEarly, null);
+
+    /// <summary>İki yılın sayıları toplanır, sorunları yan yana yazılır.</summary>
+    private static SpkFetchSummary Add(SpkFetchSummary a, SpkFetchSummary b) =>
+        new(false, false, a.ListPages + b.ListPages, a.Listed + b.Listed, a.New + b.New, a.UrlChanged + b.UrlChanged, a.Downloaded + b.Downloaded,
+            a.NotModified + b.NotModified, a.ContentChanged + b.ContentChanged, a.Failed + b.Failed, a.SequenceGaps + b.SequenceGaps,
+            a.StoppedEarly || b.StoppedEarly, a.Problem is null ? b.Problem : b.Problem is null ? a.Problem : a.Problem + " " + b.Problem,
+            a.OverlongLinks + b.OverlongLinks)
+        {
+            ServerTrouble = a.ServerTrouble || b.ServerTrouble,
+            NewYearNotOpen = a.NewYearNotOpen || b.NewYearNotOpen,
+        };
 }

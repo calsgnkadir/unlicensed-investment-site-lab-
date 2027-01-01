@@ -306,7 +306,7 @@ public sealed class ControlBuildTests(PostgresFixture postgres) : IDisposable
     }
 
     [Fact]
-    public async Task Collection_runner_queries_control_members_once_for_crtsh_and_only_on_their_dns_day()
+    public async Task Collection_runner_refreshes_controls_like_positives_and_asks_dns_only_on_their_day()
     {
         await using var db = await postgres.CreateMigratedContextAsync();
         var ct = TestContext.Current.CancellationToken;
@@ -323,19 +323,30 @@ public sealed class ControlBuildTests(PostgresFixture postgres) : IDisposable
         var saturday = new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.FromHours(3)).ToUniversalTime();
         var time = new FakeTimeProvider(saturday);
         var crtSh = new CountingCollector(CollectionSource.CrtSh, TimeSpan.FromDays(7), time);
+        var wayback = new CountingCollector(CollectionSource.WaybackCdx, TimeSpan.FromDays(7), time);
         var dns = new CountingCollector(CollectionSource.Dns, TimeSpan.FromHours(20), time);
-        var runner = new CollectionRunner(db, [crtSh, dns], new CollectionOptions { MeasurementLocation = "test-lab" }, time,
+        var runner = new CollectionRunner(db, [crtSh, wayback, dns], new CollectionOptions { MeasurementLocation = "test-lab" }, time,
             NullLogger<CollectionRunner>.Instance);
 
-        var first = await runner.RunAsync(CollectionSource.CrtSh, force: false, ct);
-        Assert.Equal((1, 20), (first.PositiveTargets, first.ControlTargets));
-        Assert.Equal(21, crtSh.Calls);
+        foreach (var collector in new[] { crtSh, wayback })
+        {
+            var first = await runner.RunAsync(collector.Source, force: false, ct);
+            Assert.Equal((1, 20), (first.PositiveTargets, first.ControlTargets));
+            Assert.Equal(21, collector.Calls);
 
-        // 8 gün sonra: pozitif yeniden sorulur (7 gün önbellek), kontrol üyeleri sorulmaz (bir kez yeterli).
+            // 7 gün dolmadan kimse yeniden sorulmaz. force ikisini de, tek turda, yeniden sorar.
+            Assert.Equal(21, (await runner.RunAsync(collector.Source, force: false, ct)).SkippedFresh);
+            await runner.RunAsync(collector.Source, force: true, ct);
+            Assert.Equal(42, collector.Calls);
+        }
+
+        // 8 gün sonra pozitif de kontrol üyeleri de aynı kuralla yeniden sorulur (DECISIONS 2027-01-01).
         time.Advance(TimeSpan.FromDays(8));
-        var second = await runner.RunAsync(CollectionSource.CrtSh, force: false, ct);
-        Assert.Equal(22, crtSh.Calls);
-        Assert.Equal(20, second.SkippedFresh);
+        foreach (var collector in new[] { crtSh, wayback })
+        {
+            Assert.Equal(0, (await runner.RunAsync(collector.Source, force: false, ct)).SkippedFresh);
+            Assert.Equal(63, collector.Calls);
+        }
 
         // DNS: cumartesi yalnızca cumartesi üyeleri, pazar diğerleri; pozitif her gün.
         Task<CollectionRunSummary> DnsOn(DateTimeOffset day) =>

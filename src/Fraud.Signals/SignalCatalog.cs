@@ -34,6 +34,9 @@ public static class SignalCatalog
         return [.. config.Parts.Select(p => One(p, config, resources))];
     }
 
+    /// <summary>Ablasyonun kıyas satırı: temel kelimeler. Toplama girmez.</summary>
+    public static ISignal Comparator() => new BaselineSignal();
+
     private static ISignal One(string name, SignalConfig config, SignalResources resources) => name switch
     {
         "random" => new RandomSignal(config.Seed),

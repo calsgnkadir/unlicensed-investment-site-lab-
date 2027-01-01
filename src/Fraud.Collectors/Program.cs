@@ -56,7 +56,7 @@ using Microsoft.Extensions.Logging;
 //   dotnet run --project src/Fraud.Collectors -- control-g3a-trial [--lock-wait-minutes 360]
 //   (crt.sh kullanan üç komut crt.sh kilidini en çok bu kadar dakika bekler; 0 = beklemez. network durdurulmaz.)
 //   (Kontrol komutları yalnızca sayı basar; listeler data/private/control altına ve control_members tablosuna gider.)
-//   dotnet run --project src/Fraud.Collectors -- spk-bulletins-fetch [--year YYYY] [--all-pages true]   (yalnızca spk.gov.tr; günde en çok bir kez)
+//   dotnet run --project src/Fraud.Collectors -- spk-bulletins-fetch [--year YYYY] [--all-pages true]   (yalnızca spk.gov.tr; günde en çok bir kez; ocakta önce geçen yıl)
 //   dotnet run --project src/Fraud.Collectors -- spk-bulletins-extract                  (ağ yok; aday CSV data/private/spk/adaylar altına)
 //   (SPK komutları official_actions'a yazmaz. Onaylı CSV import-official-actions --file <yol> ile yüklenir.)
 //   dotnet run --project src/Fraud.Collectors -- commit-create --records <dosya> --name <ad> --public-out <dosya> [--previous <dosya>]

@@ -57,8 +57,9 @@ public static class SpkBulletinCommands
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
         var time = services.GetRequiredService<TimeProvider>();
-        var year = DateOnly.FromDateTime(time.GetUtcNow().ToOffset(Fraud.Evaluation.Model.DayGrid.TurkeyOffset).DateTime).Year;
-        if (args.TryGetValue("year", out var y) && !(int.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out year) && year is >= 2020 and <= 2100))
+        var year = 0;
+        var yearGiven = args.TryGetValue("year", out var y);
+        if (yearGiven && !(int.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out year) && year is >= 2020 and <= 2100))
         {
             await output.WriteLineAsync("--year dört haneli bir yıl olmalı.").ConfigureAwait(false);
             return 64;
@@ -72,7 +73,8 @@ public static class SpkBulletinCommands
             services.GetRequiredService<FraudDbContext>(), fetcher, options, new SpkPaths(RepoContext.Find(gitPath: gitPath)),
             services.GetRequiredService<NetworkSourceLock>(), collection.MeasurementLocation, time);
 
-        var s = await runner.RunAsync(year, allPages, ct).ConfigureAwait(false);
+        // --year verilirse yalnızca o yıl; verilmezse bu yıl, ocakta önce geçen yıl.
+        var s = await (yearGiven ? runner.RunAsync(year, allPages, ct) : runner.RunCurrentAsync(allPages, ct)).ConfigureAwait(false);
         if (s.LockedOut)
         {
             await output.WriteLineAsync("SPK bültenleri şu an başka bir süreç tarafından toplanıyor; istek atılmadı.").ConfigureAwait(false);
@@ -89,6 +91,11 @@ public static class SpkBulletinCommands
             $"Liste sayfası: {s.ListPages}, listedeki bülten: {s.Listed}, yeni: {s.New}, adresi değişen: {s.UrlChanged}, " +
             $"indirilen: {s.Downloaded}, değişmemiş (304): {s.NotModified}, içeriği değişen: {s.ContentChanged}, başarısız: {s.Failed}, " +
             $"numara boşluğu: {s.SequenceGaps}, çok uzun olduğu için atlanan bağlantı: {s.OverlongLinks}")).ConfigureAwait(false);
+        if (s.NewYearNotOpen)
+        {
+            await output.WriteLineAsync("Yeni yılın listesinde henüz bülten yok (ocakta hata sayılmaz).").ConfigureAwait(false);
+        }
+
         if (s.StoppedEarly)
         {
             await output.WriteLineAsync("Çalışma erken durdu: " + (s.Problem ?? "sunucu hata verdi (429/5xx); kalanlar yarına kaldı.")).ConfigureAwait(false);

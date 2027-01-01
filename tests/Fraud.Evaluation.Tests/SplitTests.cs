@@ -66,7 +66,7 @@ public sealed class SplitTests
     }
 
     [Fact]
-    public void Locked_window_is_F_to_F_plus_28_days_and_untimed_controls_never_enter_it()
+    public void Locked_window_is_F_to_F_plus_120_days_and_untimed_controls_never_enter_it()
     {
         var freeze = new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.Zero);
         var config = new EvaluationConfig { FreezeDate = freeze };
@@ -77,8 +77,8 @@ public sealed class SplitTests
 
         var split = Splitter.Split(
         [
-            Late("in", freeze.AddDays(10)), Late("edge", freeze.AddDays(28)), Late("after", freeze.AddDays(29)),
-            Ctrl("n-in", Subgroup.FrameNeutral, freeze.AddDays(3)), Ctrl("n-after", Subgroup.FrameNeutral, freeze.AddDays(40)),
+            Late("in", freeze.AddDays(10)), Late("edge", freeze.AddDays(120)), Late("after", freeze.AddDays(121)),
+            Ctrl("n-in", Subgroup.FrameNeutral, freeze.AddDays(3)), Ctrl("n-after", Subgroup.FrameNeutral, freeze.AddDays(130)),
             Ctrl("tranco", Subgroup.None, freeze.AddDays(3)),
         ], config);
 

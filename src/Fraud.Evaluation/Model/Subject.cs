@@ -189,6 +189,12 @@ public sealed record Subject
     }
 
     /// <summary>
+    /// G4b üyesi, seçildiği anda "yeni"ydi: ilk sertifikası, adı canlı akışta ilk gördüğümüz andan en çok 28 gün önce. Böyle hiç üye
+    /// yoksa rapor "yeni sitelerde yanlış alarm ölçülmedi" yazar (DECISIONS 2027-01-01 karar 5).
+    /// </summary>
+    public bool NewAtSelection { get; init; }
+
+    /// <summary>
     /// Pozitifin alt grubu: ilk sertifika karardan en çok 365 gün önceyse "yeni", daha önceyse "eski", karardan sonraysa
     /// "yaşı bilinmiyor". İlk sertifikası hiç bilinmeyen pozitif bu fonksiyona gelmez: ölçümden çıkar (mentör maddesi 8).
     /// </summary>

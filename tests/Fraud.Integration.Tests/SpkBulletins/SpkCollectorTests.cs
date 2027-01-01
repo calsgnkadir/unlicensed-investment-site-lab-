@@ -200,6 +200,102 @@ public sealed class SpkCollectorTests(PostgresFixture postgres) : IDisposable
         Assert.Equal(1, await db.SpkBulletins.CountAsync(ct));
     }
 
+    // ---- Yılbaşı (DECISIONS 2027-01-01) ----
+
+    private static readonly DateTimeOffset NewYear = new(2027, 1, 4, 6, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Aralıkta görülmüş iki bülten: biri indi, öbürünün PDF'i inemedi.</summary>
+    private async Task SeedDecemberAsync(FraudDbContext db, CancellationToken ct)
+    {
+        await SeedDownloadedAsync(db, 2026, 86, PdfA, ct);
+        var failed = new SpkBulletin(2026, 87, new Uri("https://spk.gov.tr/data/a/2026-87.pdf"), new DateOnly(2026, 12, 30), Day1, backfill: false);
+        failed.RecordDownloadFailure(CollectionErrorKind.ServerError);
+        db.SpkBulletins.Add(failed);
+        await db.SaveChangesAsync(ct);
+    }
+
+    [Fact]
+    public async Task In_january_the_default_run_reads_the_old_year_first_and_new_bulletins_are_not_backfill()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDecemberAsync(db, ct);
+        var time = new FakeTimeProvider(NewYear);
+        var fetcher = new FakeFetcher()
+            .On(Options.ListUrl(2026, 1), Html(Listing(("/data/a/2026-88.pdf", "31.12.2026"), ("/data/a/2026-87.pdf", "30.12.2026"), ("/data/a/2026-86.pdf", "29.12.2026"))))
+            .On("https://spk.gov.tr/data/a/2026-87.pdf", Pdf(PdfB))
+            .On("https://spk.gov.tr/data/a/2026-88.pdf", Pdf(PdfB))
+            .On(Options.ListUrl(2027, 1), Html(Listing(("/data/a/2027-1.pdf", ""), ("/data/a/2027-2.pdf", "04.01.2027"))))
+            .On(Options.ListUrl(2027, 2), Status(404))
+            .On("https://spk.gov.tr/data/a/2027-1.pdf", Pdf(PdfA))
+            .On("https://spk.gov.tr/data/a/2027-2.pdf", Pdf(PdfA));
+
+        var s = await Fetcher(db, fetcher, time).RunCurrentAsync(allPages: false, ct);
+
+        Assert.True(s.IsClean, s.Problem);
+        Assert.Equal((3, 5, 3, 4), (s.ListPages, s.Listed, s.New, s.Downloaded)); // 87 yeniden denendi, 88 + 2027/1 + 2027/2 yeni
+        Assert.Equal(Options.ListUrl(2026, 1).AbsoluteUri, fetcher.Calls[0]);
+        Assert.True(fetcher.Calls.IndexOf("https://spk.gov.tr/data/a/2026-87.pdf") < fetcher.Calls.IndexOf(Options.ListUrl(2027, 1).AbsoluteUri));
+        db.ChangeTracker.Clear();
+        Assert.All(await db.SpkBulletins.Where(b => b.Year == 2027).ToListAsync(ct), b => Assert.False(b.Backfill));
+        Assert.True((await db.SpkBulletins.SingleAsync(b => b.Number == "2026/88", ct)).Backfill); // liste tarihi 4 gün eski: kural değişmedi
+
+        // İki yıl tek günlük haktır.
+        var calls = fetcher.Calls.Count;
+        Assert.True((await Fetcher(db, fetcher, time).RunCurrentAsync(allPages: false, ct)).SkippedToday);
+        Assert.Equal(calls, fetcher.Calls.Count);
+
+        // Şubatta yalnızca yeni yıl okunur.
+        time.Advance(TimeSpan.FromDays(30));
+        await Fetcher(db, fetcher, time).RunCurrentAsync(allPages: false, ct);
+        Assert.Equal([Options.ListUrl(2027, 1).AbsoluteUri], fetcher.Calls.Skip(calls));
+    }
+
+    [Fact]
+    public async Task An_empty_new_year_page_means_not_open_yet_only_in_january()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDownloadedAsync(db, 2026, 88, PdfA, ct);
+        var fetcher = new FakeFetcher()
+            .On(Options.ListUrl(2026, 1), Html(Listing(("/data/a/2026-88.pdf", ""))))
+            .On(Options.ListUrl(2027, 1), Html("<html><body></body></html>"));
+
+        var january = await Fetcher(db, fetcher, new FakeTimeProvider(NewYear)).RunCurrentAsync(allPages: false, ct);
+
+        Assert.True(january.IsClean, january.Problem);
+        Assert.True(january.NewYearNotOpen);
+        var log = await db.CollectionLog.OrderBy(e => e.Id).ToListAsync(ct);
+        Assert.Equal([CollectionOutcome.Success, CollectionOutcome.Empty], log.Select(e => e.Outcome));
+
+        // Şubatta aynı boş sayfa hatadır.
+        var february = await Fetcher(db, fetcher, new FakeTimeProvider(NewYear.AddDays(30))).RunCurrentAsync(allPages: false, ct);
+        Assert.NotNull(february.Problem);
+        Assert.False(february.NewYearNotOpen);
+    }
+
+    [Fact]
+    public async Task Server_trouble_in_the_old_year_stops_the_day_but_a_broken_old_page_does_not_hide_the_new_year()
+    {
+        await using var db = await postgres.CreateMigratedContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await SeedDownloadedAsync(db, 2026, 88, PdfA, ct);
+        var time = new FakeTimeProvider(NewYear);
+        var fetcher = new FakeFetcher().On(Options.ListUrl(2026, 1), Status(503));
+
+        var busy = await Fetcher(db, fetcher, time).RunCurrentAsync(allPages: false, ct);
+        Assert.True(busy.StoppedEarly);
+        Assert.DoesNotContain(Options.ListUrl(2027, 1).AbsoluteUri, fetcher.Calls);
+
+        time.Advance(TimeSpan.FromDays(1));
+        fetcher.On(Options.ListUrl(2026, 1), Status(404))
+            .On(Options.ListUrl(2027, 1), Html(Listing(("/data/a/2027-1.pdf", ""))))
+            .On(Options.ListUrl(2027, 2), Status(404))
+            .On("https://spk.gov.tr/data/a/2027-1.pdf", Pdf(PdfA));
+        var moved = await Fetcher(db, fetcher, time).RunCurrentAsync(allPages: false, ct);
+        Assert.Equal((1, false), (moved.Downloaded, moved.IsClean)); // yeni yıl alındı, eski yılın sorunu yine söylenir
+    }
+
     [Fact]
     public async Task A_body_that_is_not_a_pdf_is_rejected()
     {

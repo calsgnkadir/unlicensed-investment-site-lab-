@@ -30,10 +30,11 @@ public sealed record CollectionRunSummary(
 /// Bir kaynak için bir toplama turu: pozitifleri (official_actions) ve kontrol üyelerini (control_members) sırayla sorgular.
 /// </summary>
 /// <remarks>
-/// <para>Hedef kuralları (Değişiklik kaydı 2026-11-20):</para>
+/// <para>Hedef kuralları:</para>
 /// <list type="bullet">
-/// <item>Pozitifler: Her kaynakta önceki gibi (<see cref="ISourceCollector.CacheTtl"/>).</item>
-/// <item>Kontrol üyeleri, crt.sh ve Wayback: alan adı başına BİR KEZ (başarılı ya da kesin boş sonuç bir kez yeter).</item>
+/// <item>crt.sh ve Wayback: pozitif ve kontrol üyesi AYNI kuralla, <see cref="ISourceCollector.CacheTtl"/> (7 gün) dolunca yeniden
+/// (DECISIONS 2027-01-01). Eskiden kontrol üyesi bir kez soruluyordu: Pozitiflerin sertifikaları yenilenirken kontrollerinki
+/// eskide kalıyor, "çok sertifika" gibi bir sinyal yalnızca toplama tarihinden dolayı pozitifi ayırabiliyordu.</item>
 /// <item>DNS: pozitifler günlük, kontrol üyeleri haftalık ve yalnızca kendi gününde. Kural <see cref="DnsDayPlan"/> içindedir.</item>
 /// </list>
 /// Önbellek (DNS dışı): Bu kaynak bir alan adını <see cref="ISourceCollector.CacheTtl"/> içinde başarıyla ya da kesin boş
@@ -86,7 +87,7 @@ public sealed class CollectionRunner(
             controls = (await NetworkTargetQuery.DomainsAsync(db, DomainSet.ControlMembers, cancellationToken).ConfigureAwait(false))
                 .Where(c => !positiveIds.Contains(c.DomainId))
                 .ToList();
-            fresh = await FreshAsync(source, now - collector.CacheTtl, controls, cancellationToken).ConfigureAwait(false);
+            fresh = await FreshDomainIdsAsync(source, now - collector.CacheTtl, cancellationToken).ConfigureAwait(false);
         }
 
         if (force)
@@ -183,23 +184,6 @@ public sealed class CollectionRunner(
             PositiveTargets = positives.Count,
             ControlTargets = controls.Count,
         };
-    }
-
-    /// <summary>
-    /// crt.sh ve Wayback önbelleği. Kontrol üyesi bir kez toplandıysa yeterli (geçmiş veri değişmez, istek boşa gitmesin).
-    /// </summary>
-    private async Task<HashSet<long>> FreshAsync(
-        CollectionSource source, DateTimeOffset since, List<CollectionTarget> controls, CancellationToken cancellationToken)
-    {
-        var fresh = await FreshDomainIdsAsync(source, since, cancellationToken).ConfigureAwait(false);
-        if (controls.Count > 0)
-        {
-            var controlIds = controls.Select(c => c.DomainId).ToHashSet();
-            var ever = await FreshDomainIdsAsync(source, DateTimeOffset.MinValue, cancellationToken).ConfigureAwait(false);
-            fresh.UnionWith(ever.Where(controlIds.Contains));
-        }
-
-        return fresh;
     }
 
     private async Task<HashSet<long>> FreshDomainIdsAsync(CollectionSource source, DateTimeOffset since, CancellationToken cancellationToken)

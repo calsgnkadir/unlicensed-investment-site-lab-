@@ -42,6 +42,10 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
 
     public DbSet<SpkBulletin> SpkBulletins => Set<SpkBulletin>();
 
+    public DbSet<Fraud.Domain.Runs.EvaluationRun> EvaluationRuns => Set<Fraud.Domain.Runs.EvaluationRun>();
+
+    public DbSet<Fraud.Domain.Runs.LockedRunReport> LockedRunReports => Set<Fraud.Domain.Runs.LockedRunReport>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -96,6 +100,7 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
 
         ConfigureCollectionLog(modelBuilder);
         ConfigureCertificates(modelBuilder);
+        ConfigureEvaluationRuns(modelBuilder);
         ConfigureArchiveSnapshots(modelBuilder);
         ConfigureCertificateTransparency(modelBuilder);
         ConfigureNetwork(modelBuilder);
@@ -265,6 +270,48 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
             e.HasIndex(x => new { x.CtLogName, x.RangeStart })
                 .HasFilter("ct_log_name IS NOT NULL")
                 .HasDatabaseName("ix_collection_log_ct_log_range");
+        });
+    }
+
+    private static void ConfigureEvaluationRuns(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Fraud.Domain.Runs.EvaluationRun>(e =>
+        {
+            e.ToTable("evaluation_runs", t =>
+            {
+                t.HasCheckConstraint("ck_evaluation_runs_commit", "commit ~ '^[0-9a-f]{40}$'");
+                // Deneme numarası yalnızca kilitli testte vardır ve 1'den başlar. Ablasyon yalnızca geriye dönük testte olur.
+                t.HasCheckConstraint("ck_evaluation_runs_mode",
+                    "(mode = 'Locked' AND COALESCE(attempt >= 1, FALSE) AND NOT ablation) OR (mode = 'Historical' AND attempt IS NULL AND NOT is_rerun)");
+                t.HasCheckConstraint("ck_evaluation_runs_reason", "is_rerun = (rerun_reason IS NOT NULL)");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.Mode).HasColumnName("mode").HasMaxLength(16).IsRequired();
+            e.Property(x => x.StartedAt).HasColumnName("started_at").IsRequired();
+            e.Property(x => x.Commit).HasColumnName("commit").HasMaxLength(40).IsRequired();
+            e.Property(x => x.ConfigSha256).HasColumnName("config_sha256").HasMaxLength(64).IsRequired();
+            e.Property(x => x.Ablation).HasColumnName("ablation").IsRequired();
+            e.Property(x => x.Attempt).HasColumnName("attempt");
+            e.Property(x => x.IsRerun).HasColumnName("is_rerun").IsRequired();
+            e.Property(x => x.RerunReason).HasColumnName("rerun_reason");
+            e.Property(x => x.BrandListSha256).HasColumnName("brand_list_sha256").HasMaxLength(64);
+
+            // Kilidin kendisi: Aynı deneme numarası iki kez eklenemez. İki süreç aynı anda başlarsa biri hata alır.
+            e.HasIndex(x => x.Attempt).IsUnique().HasFilter("attempt IS NOT NULL").HasDatabaseName("ux_evaluation_runs_attempt");
+        });
+
+        modelBuilder.Entity<Fraud.Domain.Runs.LockedRunReport>(e =>
+        {
+            // Tek satır: İkinci bir kilitli test raporu hiçbir yoldan saklanamaz.
+            e.ToTable("locked_run_report", t => t.HasCheckConstraint("ck_locked_run_report_single", "id = 1"));
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.StoredAt).HasColumnName("stored_at").IsRequired();
+            e.Property(x => x.Commit).HasColumnName("commit").HasMaxLength(40).IsRequired();
+            e.Property(x => x.ConfigSha256).HasColumnName("config_sha256").HasMaxLength(64).IsRequired();
+            e.Property(x => x.Attempts).HasColumnName("attempts").IsRequired();
+            e.Property(x => x.Report).HasColumnName("report").IsRequired();
         });
     }
 

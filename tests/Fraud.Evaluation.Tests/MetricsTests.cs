@@ -109,9 +109,9 @@ public sealed class MetricsTests
 
     [Theory]
     [InlineData(1, 3, "üye=<5, alarm=<5; ")]
-    [InlineData(2, 40, "üye=40, alarm=<5; ")]
-    [InlineData(38, 40, "üye=40, alarm=≥36; ")] // tümleyen (2) da küçük hücredir
-    public void G3_raw_counts_follow_the_small_cell_rule(int hits, int total, string expected)
+    [InlineData(2, 40, "üye=40, alarm=2; ")]
+    [InlineData(38, 40, "üye=40, alarm=38; ")]
+    public void G3_shows_raw_counts_unless_the_group_itself_is_tiny(int hits, int total, string expected)
     {
         var g3 = new StratumResult(SubjectGroup.ControlHardNegative, Subgroup.FrameNeutral, false, new RateResult(hits, total, null, null, null), null, null, null);
 

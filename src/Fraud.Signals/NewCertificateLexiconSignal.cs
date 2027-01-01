@@ -9,7 +9,7 @@ namespace Fraud.Signals;
 /// </summary>
 /// <remarks>
 /// <para>N (<c>maxAgeDays</c>) sabit bir varsayılandır (28 gün). Ayar verisinde seçilmedi; seçilseydi yalnızca ayar verisinde
-/// seçilirdi (ölçüm kuralı). 28 gün = kilitli test penceresinin uzunluğu; "aynı ay içinde" demek.</para>
+/// seçilirdi (ölçüm kuralı). 28 gün "aynı ay içinde" demek; kilitli test penceresinin uzunluğuyla (120 gün) ilgisi yoktur.</para>
 /// <para>DİKKAT, okunması gereken sonuç: Predictor her birimi ilk gözleminin gününden itibaren gün gün puanlar ve EN YÜKSEK
 /// puanı tutar. İlk sertifika görüldüğü gün her zaman "yeni"dir; bu yüzden geçmiş veri testinde bu sinyal pratikte
 /// "sözlük eşleşmesi + en az bir sertifika" olur. "Yeni" şartı alarmın NE ZAMAN verildiğini belirler (ilk 28 gün),

@@ -44,9 +44,13 @@ public static class Ablation
 {
     public const string FullName = "TOPLAM(hepsi)";
 
+    private const string ComparatorSkipReason = "uygulanmaz: kıyas satırı, toplamın parçası değil";
+
+    /// <param name="comparator">Kıyas sinyali (<c>baseline</c>, DECISIONS 2027-01-01 karar 3): Kendi eşiğiyle tek satır olarak çalışır,
+    /// hiçbir toplama girmez.</param>
     public static IReadOnlyList<AblationRow> Run(
         EvaluationConfig config, IReadOnlyList<Subject> subjects, IReadOnlyList<Observation> observations,
-        IReadOnlyList<ISignal> parts, DateTimeOffset? now = null)
+        IReadOnlyList<ISignal> parts, DateTimeOffset? now = null, ISignal? comparator = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(parts);
@@ -73,7 +77,13 @@ public static class Ablation
         // Bir satırın sabit eşikli sürümü, en yüksek puanı TOPLAM eşiğine ulaşamıyorsa çalıştırılmaz (FixedThresholdSkipReason).
         string? SkipReason(int partCount) => FixedThresholdSkipReason(partCount, full.Threshold);
 
-        return [.. variants.Select(v => v.Name == FullName
+        var comparison = comparator is null
+            ? Array.Empty<AblationRow>()
+            : [new AblationRow(comparator.Name + " (kıyas, toplama girmez)",
+                EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, comparator, now: at, withSensitivity: false),
+                AtFullThresholdSkipped: ComparatorSkipReason)];
+
+        return [.. comparison, .. variants.Select(v => v.Name == FullName
             ? new AblationRow(v.Name, full)
             : new AblationRow(v.Name,
                 EvaluationRunner.Run(config, EvaluationMode.Historical, subjects, observations, v.Signal, now: at, withSensitivity: false),
@@ -101,13 +111,19 @@ public static class Ablation
         : null;
 
     /// <summary>
-    /// Tablo metni: sinyal × grup × çerçeve. Yalnızca toplu sayılar; küçük hücre kuralı (<see cref="EvaluationReport.Format"/>).
+    /// Tablo metni: sinyal × grup × çerçeve. Yalnızca toplu sayılar; satırlar ana raporla aynı biçimde yazılır.
     /// </summary>
     public static string ToText(IReadOnlyList<AblationRow> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var sb = new StringBuilder();
-        sb.AppendLine("Ablasyon (geçmiş veri testi; her satırda eşik ayar kontrollerinde ayrı seçildi):");
+        sb.AppendLine("Ablasyon (geriye dönük test; her satırda eşik ayar kontrollerinde ayrı seçildi):");
+        sb.AppendLine("  " + EvaluationReport.NotBlindText);
+        if (rows.Any(r => r.Report.NewSitesNotMeasured))
+        {
+            sb.AppendLine("  " + EvaluationReport.NewSitesNotMeasuredText);
+        }
+
         if (rows.Any(r => r.Variant.Contains("baseline", StringComparison.Ordinal)))
         {
             sb.AppendLine("  NOT: Çerçeve K (FrameTermConditioned) ct_candidates'tan gelir; o akış baseline'ın 8 terimiyle süzüldü.");
@@ -136,14 +152,14 @@ public static class Ablation
             var r = row.Report;
             sb.Append("- ").Append(row.Variant).Append(": eşik=")
               .Append(double.IsNaN(r.Threshold) ? "-" : r.Threshold.ToString("R", CultureInfo.InvariantCulture))
-              .Append("; recall ").Append(EvaluationReport.Format(r.Recall));
+              .Append("; recall ").Append(EvaluationReport.FormatRecall(r.Recall));
             if (full is not null && !ReferenceEquals(full, row))
             {
                 sb.Append("; TOPLAM(hepsi)'ye göre fark: kendi eşiğiyle ").Append(DeltaText(Delta(full.Report.Recall, r.Recall)));
                 if (row.AtFullThreshold is { } fixedRun)
                 {
                     sb.Append(", TOPLAM eşiğiyle ").Append(DeltaText(Delta(full.Report.Recall, fixedRun.Recall)))
-                      .Append(" (recall ").Append(EvaluationReport.Format(fixedRun.Recall)).Append(')');
+                      .Append(" (recall ").Append(EvaluationReport.FormatRecall(fixedRun.Recall)).Append(')');
                 }
                 else if (row.AtFullThresholdSkipped is { } reason)
                 {

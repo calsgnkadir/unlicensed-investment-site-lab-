@@ -217,7 +217,7 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
     }
 
     [Fact]
-    public async Task Signals_brands_writes_g1_labels_privately_and_eval_run_ablation_prints_no_names()
+    public async Task Signals_brands_writes_g1_labels_privately_and_prints_no_names()
     {
         await using var db = await postgres.CreateMigratedContextAsync();
         var ct = TestContext.Current.CancellationToken;
@@ -242,16 +242,8 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
         Assert.Equal(0, await SignalCommands.BuildBrandsAsync(db, repo, output, ct));
         Assert.Equal(first, await File.ReadAllBytesAsync(brands, ct));
 
-        var config = Path.Combine(_dir, "eval.json");
-        await File.WriteAllTextAsync(config, """
-            { "bootstrapIterations": 100,
-              "signal": { "name": "sum", "parts": [ "baseline", "brand", "cert-burst" ], "ablation": true } }
-            """, ct);
-        Assert.Equal(0, await EvaluationCommands.EvalRunAsync(db, new PublicSuffixDomainNormalizer(),
-            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), output, ct, repo));
-
+        Assert.NotNull(await SignalCommands.LoadResourcesAsync(new SignalConfig { Name = "brand" }, EvaluationMode.Historical, db, repo, output, ct));
         var text = output.ToString();
-        Assert.Contains("TOPLAM(hepsi)", text, StringComparison.Ordinal);
         Assert.Contains("Marka listesi: yerli=1", text, StringComparison.Ordinal);
         // Kural 4: Ne G1 adı ne pozitif adı ekrana çıkar.
         Assert.DoesNotContain("example", text, StringComparison.Ordinal);
@@ -259,49 +251,13 @@ public sealed class EvaluationLoaderTests(PostgresFixture postgres) : IDisposabl
     }
 
     [Fact]
-    public async Task Eval_run_report_carries_the_sensitivity_row_and_says_whether_network_edges_were_used()
-    {
-        // DECISIONS 2026-11-25 madde 2: Geçmiş ve kilitli test raporunda ikinci recall satırı. Ağ verisi komut satırında
-        // her zaman verilir (Program.cs); burada iki hâl de denenir. Ağa istek atılmaz, yalnızca tablolar okunur.
-        await using var db = await postgres.CreateMigratedContextAsync();
-        var ct = TestContext.Current.CancellationToken;
-        await SeedAsync(db, ct);
-        var kontrol = Domain("kontrol-a.example");
-        db.Domains.Add(kontrol);
-        db.ControlMembers.Add(new Fraud.Domain.Control.ControlMember(kontrol, Fraud.Domain.Control.ControlGroup.G4b, Fraud.Domain.Control.SamplingFrame.N,
-            Now, "2026-W05", "kontrol-g4b-2026-W05", null, "kontrol-g4b-2026-w05", firstCertificateAt: new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero)));
-        await db.SaveChangesAsync(ct);
-        db.ChangeTracker.Clear();
-        var repo = TempRepo();
-        var config = Path.Combine(_dir, "eval.json");
-        await File.WriteAllTextAsync(config, """{ "bootstrapIterations": 100, "signal": { "name": "random" } }""", ct);
-
-        using var withNetwork = new StringWriter();
-        Assert.Equal(0, await EvaluationCommands.EvalRunAsync(db, new PublicSuffixDomainNormalizer(),
-            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), withNetwork, ct, repo,
-            new Fraud.Collectors.RipeStat.RipeStatOptions().CdnAsns, _ => true));
-        using var withoutNetwork = new StringWriter();
-        Assert.Equal(0, await EvaluationCommands.EvalRunAsync(db, new PublicSuffixDomainNormalizer(),
-            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), withoutNetwork, ct, repo));
-
-        Assert.Contains("ağ kenarı: kullanıldı", withNetwork.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Recall, ayardaki bir pozitifle aynı kümedekiler çıkarılmış", withNetwork.ToString(), StringComparison.Ordinal);
-        Assert.Contains("ağ verisi verilmedi", withoutNetwork.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("example", withNetwork.ToString() + withoutNetwork, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Eval_run_refuses_brand_signal_without_the_private_list()
+    public async Task Brand_signal_needs_the_private_list()
     {
         var ct = TestContext.Current.CancellationToken;
-        var repo = TempRepo();
-        var config = Path.Combine(_dir, "eval.json");
-        await File.WriteAllTextAsync(config, """{ "signal": { "name": "brand" } }""", ct);
         using var output = new StringWriter();
 
         // Veritabanına dokunulmadan durur (bağlam null).
-        Assert.Equal(2, await EvaluationCommands.EvalRunAsync(null!, new PublicSuffixDomainNormalizer(),
-            EvaluationCommands.ParseArgs(["--mode", "Historical", "--config", config]), output, ct, repo));
+        Assert.Null(await SignalCommands.LoadResourcesAsync(new SignalConfig { Name = "brand" }, EvaluationMode.Historical, null!, TempRepo(), output, ct));
         Assert.Contains("signals-brands", output.ToString(), StringComparison.Ordinal);
     }
 

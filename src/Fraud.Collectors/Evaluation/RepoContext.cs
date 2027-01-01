@@ -88,12 +88,39 @@ public sealed class RepoContext
     /// <summary>
     /// Kilitli test kaydının yolu: <c>&lt;git ortak klasörü&gt;/fraud-lab/locked-run.json</c> (E8). <c>git worktree add</c> ile
     /// açılan ikinci çalışma ağacı aynı ortak klasörü kullanır, yani yeni bir "ilk" kilit açamaz. Başka bir klasöre
-    /// klonlamaya karşı koruma yoktur; onun için dış çapa gerekir (kilit özetinin commit'i ve zaman damgası).
+    /// klonlamaya karşı veritabanındaki kayıt (<see cref="LockedRunStore"/>) ve HEAD'deki <see cref="LockedRunsFile"/> korur.
     /// </summary>
     public string LockFilePath()
     {
         var common = GitCommonDir() ?? throw new InvalidOperationException("git ortak klasörü okunamadı; kilitli test başlamaz.");
         return Path.Combine(common, "fraud-lab", "locked-run.json");
+    }
+
+    /// <summary>Kilitli testin saklanan raporu, kilit dosyasının yanında.</summary>
+    public string LockedReportPath() => Path.Combine(Path.GetDirectoryName(LockFilePath())!, "locked-run-report.txt");
+
+    /// <summary>Biten kilitli testin özetinin commit edildiği dosya (dış çapa).</summary>
+    public const string LockedRunsFile = "docs/LOCKED_RUNS.txt";
+
+    /// <summary>
+    /// HEAD'deki <see cref="LockedRunsFile"/> bir "locked-run" satırı içeriyor mu? Çalışma ağacındaki dosyaya değil commit'e bakılır.
+    /// git okunamazsa "yok" denmez, istisna çıkar.
+    /// </summary>
+    public bool HasCommittedLockedRun()
+    {
+        if (Git("ls-tree", "--name-only", "HEAD", "--", LockedRunsFile) is not { ExitCode: 0 } listed)
+        {
+            throw new InvalidOperationException("HEAD okunamadı; kilitli test başlamaz.");
+        }
+
+        if (listed.Output.Trim().Length == 0)
+        {
+            return false;
+        }
+
+        return Git("show", "HEAD:" + LockedRunsFile) is { ExitCode: 0 } content
+            ? content.Output.Split('\n').Any(l => l.TrimStart('\uFEFF', ' ', '\t').StartsWith("locked-run", StringComparison.OrdinalIgnoreCase))
+            : throw new InvalidOperationException(LockedRunsFile + " HEAD'den okunamadı; kilitli test başlamaz.");
     }
 
     /// <summary><c>git rev-parse HEAD</c>.</summary>
