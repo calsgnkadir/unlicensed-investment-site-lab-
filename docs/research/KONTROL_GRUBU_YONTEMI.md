@@ -506,6 +506,12 @@ Kadircan bu bölümdeki 10 kararı aşağıdaki şekliyle onayladı. Belge, bu b
   - **G4b (7.3, madde 4):** Dondurmadan önce eklenmiş ve referansı [F, F+28] içinde olan üye kilitli teste girer, eşikte kullanılmaz.
   - **Günlük alarm (bölüm 8.2):** Yanlış alarm oranı yalnızca G4b'den alınır. G3'ten oran hesaplanmaz (2026-12-25, karar 4).
 
+- 2027-01-01 (G4b'de neden yeni site yok, sinyal sonucu görülmeden):
+  - **Soru:** W47-W52'de seçilen 276 üyenin hiçbiri yeni (ilk sertifika en fazla 28 gün önce) değil. Nedeni crt.sh'in yeni kayıtları geç göstermesi mi?
+  - **Deneme:** Tarafsız örneklemden rastgele 110 ad crt.sh'e soruldu, yalnızca sayı kaydedildi. W47'den 70 ad (6 hafta sonra): 0 yeni, 29 orta, 33 eski, 6 kayıt yok, 2 hata. W53'ten 40 ad (aynı hafta): 0 yeni, 8 orta, 21 eski, 11 kayıt yok. "Kayıt yok" çıkanlar alt alan kalıbı olmadan, çıplak adla yeniden soruldu: 17 addan 1'i orta çıktı, 16'sı yine kayıtsız.
+  - **Yorum:** Gecikme tek başına açıklamıyor, çünkü 6 hafta sonra kaydı bulunan 63 adda da yeni yok (tek yönlü %95 üst sınır %4,7). Akıştaki adların büyük çoğunluğu sertifikasını yenileyen eski siteler. Yeni siteler "kayıt yok" çıkıp eleniyor olabilir, bu kanıtlanmadı.
+  - **Sonuç (DECISIONS 2027-01-01, karar 5):** Çözülmedi, yöntem değişmedi. Raporda "yeni sitelerde yanlış alarm ölçülmedi" yazılır.
+
 - 2027-01-01 (hafta 2026-W52 kurulum sonucu, sinyal sonucu görülmeden):
   - **G4b W52:** 46 alan adı seçildi. Taahhüt: `docs/evaluation/commitments/kontrol-g4b-2026-w52.json`. 600 sorgu, 17 hata (E20, %3; 16'sı 5xx, 1'i zaman aşımı), 113 crt.sh kaydı yok. Kotası dolu olduğu için atlanan: Middle'da 111, Old'da 313. Sorgu sınırı doldu.
   - G4b toplamı W47–W52 ile 276 oldu (hedef 700, dondurmadan önce tamamlanmayacak).

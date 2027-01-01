@@ -136,7 +136,7 @@ Kategoriye göre ortanca süre: diğer 146,5 gün (112 alan adı), kaldıraçlı
 
 | Şart | Durum |
 |---|---|
-| En az 50 alan adı bültenden doğrulandı | Karşılandı: 171. İki bağımsız inceleme ve kurala dayalı bir kontrol yapıldı. Rastgele 10 satırlık elle örnek kontrolü henüz yapılmadı. |
+| En az 50 alan adı bültenden doğrulandı | Karşılandı: 171. İki bağımsız inceleme ve kurala dayalı bir kontrol yapıldı. Rastgele 10 satırlık elle örnek kontrolü henüz yapılmadı. (Not, 2027-01-01: 2026-11-15'te yapıldı, 10/10 doğru bildirildi; %95 üst sınır yaklaşık %26 hata. Bkz. [DECISIONS.md](../DECISIONS.md), 2026-11-12.) |
 | En az 35 alan adında karardan önce sertifika var | Karşılandı: 171. Bu zayıf bir kapı. |
 | Süre dağılımı çıkarıldı ve bülten başına ayrıldı | Karşılandı. Tablolar yukarıda. |
 | Bir günlük Static CT hacmi ölçüldü ve makineye sığıyor | Kısmen karşılandı. 15 dakikalık ölçüme göre günde 15–16 GB indirme gerekiyor ([STATIC_CT_HACIM.md](STATIC_CT_HACIM.md)). Disk sorunu yok, çünkü yalnızca sayaçlar ve adaylar saklanıyor. Ubuntu makinede 72 saatlik kesintisiz ölçüm bekleniyor. |
@@ -154,4 +154,5 @@ Kategoriye göre ortanca süre: diğer 146,5 gün (112 alan adı), kaldıraçlı
 - crt.sh, bütün CT loglarını eksiksiz göstermeyebilir. `%.alanadi` sorgusu alt alan adlarının sertifikalarını da kapsar.
 - Bültende yanlış yazılmış bir adres veride de yanlış kalır.
 - **Not (2026-12-25):** 2026/5 bülteni dosya adı (`2026-5.docx.pdf`) yüzünden taranmadı. Buradaki sayılar onu içermez. Eklenip eklenmeyeceği henüz karar bekliyor.
+- **Not (2027-01-01):** Karar verildi: 2026/5 2026-12-26'da eklendi ([DECISIONS.md](../DECISIONS.md), 2026-12-26). Yukarıdaki güncelleme bölümüne bak.
 - Bu belge yatırım tavsiyesi değildir.

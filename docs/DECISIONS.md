@@ -430,3 +430,25 @@ Hiçbir sinyal, eşik ya da test sonucu görülmeden yazıldı. Örneklemin topl
 - İki bültende başka engel listesi ya da engeli kaldıran bir düzeltme bulunmadı (metin aramasıyla).
 - Kayıtlar 52. hafta kontrol kurulumu bittikten sonra yüklenir, çünkü kurulum SPK listesini kullanır.
 - **Etkisi:** Bu bültenler ayar (2026/1-18) ve geçmiş test (2026/20-77) aralıklarının dışındadır, iki bölmeye de girmezler. Yüklenmelerinin nedeni, listedeki bir sitenin kontrol grubunda kalmamasıdır.
+
+## 2027-01-01: Dondurma öncesi denetim ve altı karar
+
+**Neden:** Dondurmadan önce kod, güvenlik, ölçüm ve belgeler baştan sona incelendi. Ölçümün bu hâliyle bazı sayıları veremeyeceği görüldü. Kararları Kadircan verdi. Karar anında hiçbir sinyal, eşik ya da test sonucu görülmemişti. Kararlar koddan önce yazıldı.
+
+1. **Ana sonuç geçmiş veri testidir** (48 site, 2026/20-77). Raporda adı "geriye dönük test"tir, "kör test" denmez, çünkü bu siteler bültenlerden elle incelendi ve adları görüldü. Oran her zaman güven aralığıyla yazılır. Neden: Kilitli testte çok az site beklenir, 48 sitede de aralık geniştir.
+2. **Kilitli test süresi sabit 120 gündür** (önceden 28). Pencere [F, F+120] olur. Neden: SPK'nın son hızıyla (27 Ekim'den beri yaklaşık 66 günde 8 site) 28 günde 3-5 site beklenir, oran için en az 10 gerekir. 120 günde yaklaşık 15 beklenir, garanti değildir. 10'a ulaşmazsa süre uzatılmaz, oran yerine ham sayı yazılır. Önceki kararlarda geçen "F+28" bundan sonra "F+120" okunur.
+3. **Temel kelimeler (`baseline`) toplam puandan çıkar.** Toplam: `brand`, `new-cert-lexicon`, `cert-burst`. `baseline` yalnızca kıyas için ayrı çalışır. 2026-12-31 kararının 1. maddesi bu noktada değişir. Neden: 8 temel kelimenin sekizi de finans sözlüğünde var, aynı kelime iki kez sayılıyordu. Bedeli: Sertifikası yeni sayılmayan bir sitede temel kelime artık tek başına puan vermez.
+4. **Az alarmda sayı gizlenmez.** Kontrol gruplarında 5'ten az alarm varsa ham sayı ve tek cümlelik üst sınır birlikte yazılır (örnek: "300 sitede 2 alarm, en fazla %X"). Neden: Eski kural, sistem iyi çalıştığında yanlış alarm oranını gizliyordu. Site adı yine hiçbir yerde yazılmaz.
+5. **G4b'de yeni site yok.** 276 üyenin hiçbiri 28 günden yeni değil, pozitiflerin ise %23'ü karar anında yeniydi. Nedeni en fazla 1 gün araştırılır. Çözülmezse raporda "yeni sitelerde yanlış alarm ölçülmedi" diye sınır yazılır. (Aynı gün araştırıldı, çözülmedi, sınır olarak kalır. Sayılar: KONTROL_GRUBU_YONTEMI.md değişiklik kaydı.)
+6. **2026/80 ve 2026/85 geçmiş teste girmez.** Neden: Bu 8 sitenin adları kurallar donmadan görüldü. Geçmiş test aralığı 2026/77'de biter.
+
+**Birlikte düzeltilen açıklar:** Gizli dosyaların şifreli yedeği yoktu. Kilitli testin sonucu geçmiş kipinden görülebiliyordu, kilit yalnızca tek kopyada geçerliydi ve sonuç dosyaya yazılmadan hak harcanabiliyordu. Kontrol sitelerinin sertifikaları bir kez toplanıyordu, pozitiflerinki yenileniyordu. Artık ikisi aynı yöntemle ve aynı tarihe kadar toplanır. Yılbaşında bülten toplayıcı eski yılın son bültenlerini kendiliğinden almıyordu.
+
+**Uygulama ayrıntıları (koddan önce yazıldı):**
+
+- **Sayı gösterimi:** Genel yakalama satırında ve kontrol grubu satırlarında ham sayı her zaman yazılır. Kontrolde 5'ten az alarm varsa yanına tek yönlü %95 kesin (Clopper-Pearson) üst sınır yazılır. Geriye dönük testte yakalama oranının aralığı sayı küçükken de yazılır. Alt grup kırılımlarındaki ve ağ tablolarındaki küçük hücre kuralı değişmez.
+- **Geçmiş kip:** Test aralığı 2026/77'yi geçemez (kodda sabit). Dondurma bloğu, izlenen bir yapılandırma ve temiz bir depo olmadan çalışmaz. Her çalıştırma kaydedilir.
+- **Kilit:** Kayıt dosyanın yanında veritabanında da tutulur. Aynı veritabanına bağlanan başka bir kopya testi yeniden "ilk kez" çalıştıramaz. Commit'teki `docs/LOCKED_RUNS.txt` de okunur.
+- **Yarıda kesilme:** Rapor önce kalıcı olarak kaydedilir, sonra ekrana basılır. Kesilen çalıştırma ancak hiçbir rapor kaydedilmediyse ve commit ile yapılandırma özeti aynıysa sürdürülebilir. Bu, hakkın ikinci kez kullanılması sayılmaz, çünkü kimse sonuç görmemiştir. Her deneme yine kaydedilir ve raporda yazar.
+- **Yedek:** Şifreli yedek harici diske alınır. Parola yalnızca terminalde girilir, hiçbir dosyada durmaz.
+- **Lisans:** MIT.

@@ -1,100 +1,108 @@
 # Kural dondurma kontrol listesi
 
-Tarih: 2026-12-31, commit `de9c11a`. Yalnızca kod ve belge okundu. Hiçbir komut çalıştırılmadı, veritabanına bakılmadı.
+İlk sürüm: 2026-12-31, commit `de9c11a` (git geçmişinde). Güncelleme: 2027-01-01, HEAD `ea3586a`, [DECISIONS.md](../DECISIONS.md) 2026-12-31 ve 2027-01-01 kayıtları ve kod okunarak. Hiçbir komut çalıştırılmadı, veritabanına bakılmadı.
 
-**Sonuç: Kurallar bugün dondurulamaz.** `freeze` adlı bir komut yok ([Program.cs](../../src/Fraud.Collectors/Program.cs)), seçilen eşik hiçbir yere kaydedilmiyor, izlenen bir ölçüm yapılandırması da yok (yalnızca [örnek dosya](../../src/Fraud.Evaluation/evaluation.example.json)).
+**Sonuç: Kurallar henüz dondurulmadı ve bugün dondurulamaz.** Eşik komutu, dondurma bloğu ve kilitli test servisi artık var. 2027-01-01 kararlarının kodu yazıldı ve uydurma veriyle test edildi, gerçek veride çalıştırılmadı. İzlenen ölçüm yapılandırması yok (yalnızca [örnek dosya](../../src/Fraud.Evaluation/evaluation.example.json)). Dondurmayı ve testleri Kadircan söylemeden kimse çalıştırmaz.
 
-## 1. Dondurmayı engelleyenler (sırayla)
+## 1. Maddelerin durumu
 
-| # | Ne gerekli | Nerede | Durum | Kim |
-|---|---|---|---|---|
-| 1 | Bölüm 7'deki kararlar | [DECISIONS.md](../DECISIONS.md) | karar bekliyor | Kadircan |
-| 2 | Eşiği test sonucu basmadan hesaplayan komut | [EvaluationRunner.Run](../../src/Fraud.Evaluation/Running/EvaluationRunner.cs) | eksik | kod |
-| 3 | Dondurulan eşiği yazacak alan ve kilitli testte karşılaştırma | [EvaluationConfig](../../src/Fraud.Evaluation/EvaluationConfig.cs) (bilinmeyen alanı reddeder) | eksik | kod |
-| 4 | Kontrol üyelerini F ile sınırlamak | [EvaluationDataLoader](../../src/Fraud.Collectors/Evaluation/EvaluationDataLoader.cs) (`controlRows`, hafta süzgeci yok) | eksik | kod |
-| 5 | Verinin sabitlenmesi (pozitifler, sertifikalar, kontrol üyeleri) için özet | kodda yok; kilit kaydı yalnızca yapılandırma, commit ve marka özetini tutar ([LockedRunGuard](../../src/Fraud.Evaluation/Running/LockedRunGuard.cs)) | eksik | kod ya da ölçüm |
-| 6 | Kilitli testin çalışacağı ortam (.NET SDK, git, veritabanı) | [docker-compose.ct.yml](../../deploy/linux/docker-compose.ct.yml) `tools`: depo salt okunur, kilitli test orada çalışmaz | eksik | kod |
-| 7 | 2026/77 sonrası bültenlerin incelenip yüklenmesi (kontrolle çakışma, E01) | [SPK_BULTEN_TOPLAYICI.md](../research/SPK_BULTEN_TOPLAYICI.md): 2026/80'de engel listesi var | veritabanında doğrulanamadı | ölçüm |
-| 8 | Yeni pozitiflerin ve kontrollerin sertifika/arşiv verisi; ortak sertifika ad sayıları | `collect-crtsh`, `collect-wayback`, `collect-shared-san` | doğrulanamadı | ölçüm |
-| 9 | Taban oranın bir kez ölçülmesi | Bölüm 5 | eksik | kod + ölçüm |
-| 10 | Yerli marka özeti | `signal.domesticBrandsSha256` | eksik | ölçüm |
-| 11 | İzlenen yapılandırma dosyası (sinyal, `freezeDate`, taban oran, marka özeti) | yok | eksik | ölçüm |
+| # | Ne gerekli | Durum (2027-01-01) |
+|---|---|---|
+| 1 | Dondurma kararları | Verildi ([DECISIONS.md](../DECISIONS.md), 2026-12-31 ve 2027-01-01) |
+| 2 | Eşiği test sonucu basmadan hesaplayan komut | Kodda var: `eval-threshold`. Gerçek veride çalıştırılmadı |
+| 3 | Dondurulan eşik ve özetler için alan, kilitli testte karşılaştırma | Kodda var: `frozen` bloğu |
+| 4 | Kontrol üyelerini sınırlamak | Kodda var: `dataCutoff` (`assigned_at` alanına bakar) |
+| 5 | Verinin sabitlenmesi | Kodda var: `tuningInputsSha256` ve `otherInputsSha256`. F günü veritabanı yedeğinin SHA-256'sı henüz alınmadı |
+| 6 | Kilitli testin ortamı | `locked` servisi var ([docker-compose.ct.yml](../../deploy/linux/docker-compose.ct.yml)). Uydurma veriyle denendi, Ubuntu'da denenmedi |
+| 7 | 2026/77 sonrası bültenler | 2026/80 ve 2026/85 onaylandı (2027-01-01). Veritabanına yüklendiği bu güncellemede doğrulanmadı |
+| 8 | Sertifika, arşiv ve ortak sertifika verisi | Doğrulanmadı. Kontrol sertifikalarının yenilenmesi: kod yazıldı, toplama çalıştırılmadı |
+| 9 | Taban oran | `base-rate-check` kodda var, çalıştırılmadı. Koşul bugün sağlanamıyor, 0,001 "varsayım, ölçülmedi" olarak kalacak |
+| 10 | Yerli marka özeti (`signal.domesticBrandsSha256`) | Yapılandırmaya yazılmadı |
+| 11 | İzlenen yapılandırma dosyası | Yok |
 
-## 2. Dondurma adımları
+## 2. 2027-01-01 kararlarının durumu
 
-Komutlar `dotnet run --project src/Fraud.Collectors --` ardından yazılır.
+| Karar | Durum |
+|---|---|
+| Kilitli test süresi sabit 120 gün, pencere [F, F+120] | kod yazıldı ve test edildi, 2027-01-01 |
+| `baseline` toplam puandan çıkar, yalnızca kıyas | kod yazıldı ve test edildi, 2027-01-01 |
+| Az alarmda ham sayı ve tek yönlü %95 üst sınır | kod yazıldı ve test edildi, 2027-01-01 |
+| Geçmiş kip: 2026/77 sınırı, dondurma bloğu, izlenen yapılandırma, temiz depo, her çalıştırmanın kaydı | kod yazıldı ve test edildi, 2027-01-01 |
+| Kilit kaydı veritabanında da, `docs/LOCKED_RUNS.txt` okunur | kod yazıldı ve test edildi, 2027-01-01 |
+| Rapor ekrandan önce kalıcı kaydedilir, yarıda kesilen çalıştırma kuralı | kod yazıldı ve test edildi, 2027-01-01 |
+| Kontrol ve pozitif sertifikaları aynı yöntemle, aynı tarihe kadar | kod yazıldı, toplama henüz çalıştırılmadı |
+| Yılbaşında eski yılın son bültenleri | kod yazıldı ve test edildi, 2027-01-01 |
+| Şifreli yedek (harici disk) ve geri yükleme denemesi | betikler yazıldı, geri yükleme geçici parolayla gerçek veride denendi; yedek alındı, harici diske kopyalanmadı |
+| G4b'de neden yeni site olmadığı (en fazla 1 gün araştırma) | Araştırıldı, çözülmedi (2027-01-01). Sınır olarak yazılır: yeni sitelerde yanlış alarm ölçülmedi |
+| 2026/80 ve 2026/85 geçmiş teste girmez | Karar verildi; aralık 2026/20-77 |
 
-1. Kararlar `docs/DECISIONS.md` dosyasına yazılır.
-2. Kod işleri biter (tablo 2, 3, 4, 6; taban oran komutu).
+## 3. Dondurma adımları
+
+Komutlar `dotnet run --project src/Fraud.Collectors --` ardından yazılır. Ubuntu'daki Docker komutları: [deploy/linux/README.md](../../deploy/linux/README.md).
+
+1. Bölüm 2'deki kod işleri biter, testleri geçer, commit edilir.
+2. Şifreli yedek alınır ve geri yükleme denenir.
 3. `import-official-actions`, `collect-crtsh`, `collect-wayback`, `collect-shared-san`, `quality-report`.
 4. `signals-brands` (yalnızca sayı ve özet basar).
-5. Taban oran ölçümü. **Komut yok.**
-6. Eşik hesabı. **Komut yok.**
-7. Yapılandırma yazılır, commit edilir ve uzak depoya itilir. **F bu commit'in tarihidir** ([yöntem 10.1, madde 2](../research/KONTROL_GRUBU_YONTEMI.md)). Verinin özeti de kaydedilir. İsteğe bağlı zaman damgası için komut yok, elle alınır.
-8. Dondurmadan sonra: `net-describe --config <dosya>` (yalnızca bir kez yayımlanır), F+28 günden sonra `eval-run --mode Locked --config <dosya> --commit <40 karakter>`.
+5. `base-rate-check` (yalnızca sayıları ve kuralın sonucunu basar). Eşikten önce çalışır.
+6. `eval-threshold` (eşik, ayar sayıları ve özetler; test sonucu basmaz).
+7. Yapılandırma (`freezeDate`, `dataCutoff`, `frozen` dahil) yazılır, commit edilir ve uzak depoya itilir. **F bu commit'in tarihidir.** F günü veritabanı yedeğinin SHA-256'sı da saklanır.
+8. Commit'ten hemen sonra kilitli test komutu bir kez prova edilir. Pencere dolmadığı için kilitten önce durur ve hak harcamaz.
+9. Sonra: `net-describe` (yalnızca bir kez yayımlanır), F+120 günden sonra `eval-run --mode Locked --config <dosya> --commit <40 karakter>`.
 
 İleriye dönük test için ayrıca eksikler:
+
 - Canlı adayları dondurulmuş kuralla puanlayıp alarm listesi yazan komut yok. Var olanlar: `commit-create`, `eval-run --mode Prospective`.
 - [tsa_roots.txt](../../src/Fraud.Collectors/Evaluation/tsa_roots.txt) boş. Kök, ilk alarm taahhüdünden önce commit edilmeli.
 - Kontrol taahhütlerinin `.tsq` dosyaları depoda, hiçbirinin `.tsr` cevabı yok.
 
-## 3. Özetle sabitlenmesi gereken girdiler
+## 4. Özetle ya da commit ile sabitlenen girdiler
 
 | Girdi | Nasıl sabit | Durum |
 |---|---|---|
 | Finans sözlüğü | [FinanceLexicon.FrozenSha256](../../src/Fraud.Domain/Signals/FinanceLexicon.cs) | hazır |
-| Baseline terimleri | kodda, [BaselineTerms](../../src/Fraud.Domain/Signals/BaselineTerms.cs); commit ile | hazır |
-| Yabancı marka listesi | [foreign_brands.txt](../../src/Fraud.Signals/foreign_brands.txt), derlemeye gömülü; commit ile | hazır, ama FSB belgesiyle elle karşılaştırma [öneri olarak açık](../research/YABANCI_MARKA_DOGRULAMA.md) |
-| Yerli marka listesi | `signal.domesticBrandsSha256` | eksik |
-| Kontrol listeleri | [taahhüt dosyaları](commitments/) (G1, G2, G3 W47, G4a, G4b W47–W52) | hazır |
-| Bülten aralıkları | `tuningBulletins` 2026/1–18, `historicalBulletins` 2026/20–77 | hazır |
-| Pozitif kayıtları ve sertifikalar | özet yok | eksik |
-| Sinyal parametreleri, %1 hedef, bootstrap, kontrol referansı, arşiv payı | [DECISIONS.md](../DECISIONS.md) 2026-11-16 ve 11-21 | hazır (kod ve örnek dosyadaki "onay bekliyor" notları eski) |
+| Baseline terimleri | [BaselineTerms](../../src/Fraud.Domain/Signals/BaselineTerms.cs); commit ile | hazır |
+| Yabancı marka listesi | [foreign_brands.txt](../../src/Fraud.Signals/foreign_brands.txt); commit ile | hazır. FSB listesiyle elle karşılaştırma açık ([not](../research/YABANCI_MARKA_DOGRULAMA.md)) |
+| Yerli marka listesi | `signal.domesticBrandsSha256` | yazılmadı |
+| Kontrol listeleri | [taahhüt dosyaları](commitments/) (G1, G2, G3 W47, G4a, G4b W47-W52) | hazır |
+| Bülten aralıkları | ayar 2026/1-18, geçmiş test 2026/20-77 | karar hazır |
+| Pozitifler, sertifikalar, kontrol üyeleri | iki veri özeti (`eval-threshold` basar) | kod var, değer üretilmedi |
 | Küme kuralı, 10 site sınırı, sızıntı ölçütü | [PositiveClusters](../../src/Fraud.Evaluation/Clustering/PositiveClusters.cs) | hazır |
 
-## 4. Kontrol grupları, eşik ve çelişkiler
+Sınır: Özet, sinyal kodunun değiştiğini göstermez, onu commit gösterir.
 
-**Boyutlar** ([değişiklik kaydı](../research/KONTROL_GRUBU_YONTEMI.md)): G1 66; G2 106 (hedef 300, alt sınır 100 geçildi); G3 5 (yalnızca betimleyici); G4a 300 (tamam); G4b W47–W52 ile 276 (hedef 700, tamam değil). Eşik yalnızca G4'ten seçilir. Kontrolün referansı "ilk sertifika + çekilen gecikme"dir; F'den sonraya düşen kontrol eşiğe girmez. Bu yüzden G4b'nin kaçının eşiğe gireceği hesaplanmadan bilinmez.
+## 5. Kontrol grupları
 
-**Eşik ne zaman hesaplanır, bakmak sayılır mı?** Kararlar yalnızca "eşik ayar verisinde seçilir" (11-16) ve "yalnızca G4" (11-21) der. Zamanı yazılı değil. Bugün eşiği görmenin tek yolu `eval-run --mode Historical`; bu komut test sonucunu da basar ve geçmiş testi bir kez çalışmalı ([ROADMAP](../ROADMAP.md) Hafta 12). Yani bugünkü yolla eşiğe bakmak, teste bakmaktır. Durum: karar bekliyor + kod eksik.
+**Boyutlar:** G1 66; G2 106 (hedef 300, alt sınır 100 geçildi); G3 5 (yalnızca betimleyici, W51'den itibaren bırakıldı); G4a 300; G4b W47-W52 ile 276 (hedef 700'e ulaşılmadı, ulaşılan boyut yazılır). Eşik yalnızca G4'ten seçilir. Bunlar küme boyutudur, sonuç değildir.
 
-**Çelişkiler ve uygulanmamış kurallar** (`YÖNTEM` = KONTROL_GRUBU_YONTEMI.md):
+**Yazılı kuralların durumu** (`YÖNTEM` = [KONTROL_GRUBU_YONTEMI.md](../research/KONTROL_GRUBU_YONTEMI.md)):
 
-| Konu | Yazılı kural | Gerçek durum |
-|---|---|---|
-| F'den sonraki G3/G4b üyeleri | YÖNTEM:557: kilitli test F'de dondurulmuş üyelerle çalışır | `EvaluationDataLoader.cs:62-80` bütün üyeleri yükler. Sonradan eklenen üye eşiği de değiştirebilir |
-| F'den önceki G4b üyeleri | YÖNTEM:360: yalnızca ayar | `Splitter.cs:120` (`ControlPart`) ay oranıyla teste de gönderebilir (YÖNTEM 7.3 madde 2) |
-| Pozitifle bağlı kontrol | YÖNTEM:473: ayrı tabaka | `EvaluationDataLoader.cs:76` bağ işaretini hep `false` verir |
-| Günlük alarm için yanlış alarm | YÖNTEM:415: G3b ve G4b | DECISIONS 2026-12-25 karar 4: G3'ten oran yok |
-| 2026/5 eklendi (11 alan adı) | YÖNTEM:465: ayar 123 alan adı; YÖNTEM:463: her değişiklik kayda yazılır | DECISIONS'ta yazılı, YÖNTEM değişiklik kaydında yok. Ayar döneminde ve dondurmadan önce olduğu için bölme kuralına uygun |
-| G3'ün W51'den itibaren bırakılması | YÖNTEM:472: G3 1.000 | Çelişki değil: DECISIONS 2026-12-26 ve YÖNTEM:503'te kayıtlı. Bedel: zor negatif ölçümü yok |
-| G4b boyutu | YÖNTEM:472: 700 | Haftada 46 ile dondurmaya kadar ulaşılamaz; raporda ulaşılan boyut yazılmalı |
-
-## 5. Taban oran (0,001)
-
-DECISIONS 2026-11-16: Tarafsız örneklemden bir kez ölçülür, dondurmadan önce güncellenir. **Güncelleme kaydı yok, hesaplayan komut yok.** `ct_neutral_sample` tablosunu toplayıcı yazıyor, yalnızca kontrol kurulumu okuyor. Yöntem ([YÖNTEM 8.2](../research/KONTROL_GRUBU_YONTEMI.md)) ayrıca "ilk sertifika en fazla 28 gün" süzgeci ister; bu her ad için sertifika tarihi demek. Veri miktarı doğrulanamadı. `dailyNewDomains` de boş. Taban oran eşiği değiştirmez, düzeltilmiş precision'ı değiştirir.
-
-## 6. DNS boşluğu
-
-Bildirilen boşluklar: 2026-11-30 – 12-24 ve 12-27. Tarihler veritabanından doğrulanmadı; DECISIONS 2026-12-25 yalnızca "3,5 hafta DNS ölçülmedi" der.
-
-- Kodda 14 günlük ortak pencere **yok**. Karardan sonraki bölüm **7 günlük** ortak pencere kullanır ([NetworkIndex.AfterWindowDays](../../src/Fraud.Evaluation/Network/NetworkProfile.cs), DECISIONS 11-30). Pencere son DoH ölçüm gününde biter; penceresi olmayan birim tabana girmez. 12-27 gibi tek gün bunu bozmaz.
-- Karardan önceki görünümde yaş sınırı yok: Boşlukta karar verilen bir pozitif için 11-29 ya da daha eski ölçüm kullanılır. Bu, raporda sınır olarak yazılmalı.
-- Sinyaller ve eşik DNS kullanmaz. Etkilenen: `net-describe` ağ satırları ve duyarlılık satırındaki ağ kenarları.
-- `net-describe` küme bölümünde küçük sayılar için açık bir bulgu var ([THREAT_MODEL.md](../THREAT_MODEL.md) 5.7, D1). Yayımdan önce ele alınmalı.
-
-## 7. Kadircan'ın kararları
-
-**Güncelleme, 2026-12-31:** İlk iki soru, G4b boyutu ve taban oran soruları önerildiği gibi kararlaştırıldı ([DECISIONS.md](../DECISIONS.md), 2026-12-31). Üye sınırı, G4b'nin ayar tarafında kalması ve bağlı kontrol zaten yazılı kurallardır, kodlanacak. Veri özeti ve yabancı marka karşılaştırması açık.
-
-| Soru | Öneri |
+| Konu | Durum |
 |---|---|
-| Kilitli testte hangi tek sinyal çalışacak? | `sum`: baseline, brand, new-cert-lexicon, cert-burst. Test sonucuna bakmadan seçilsin. Kilitli testte baseline ayrıca ölçülemez; bu yazılsın |
-| Eşik, yalnızca ayar verisinden, dondurmadan önce hesaplansın mı? | Evet; yalnızca eşik ve sayılar basılsın, önce karar kaydedilsin |
-| F'den sonra eklenen kontrol üyeleri dışarıda mı kalsın? | Evet, yazılı kural bu (YÖNTEM:557) |
-| F'den önceki G4b üyeleri ay oranıyla mı bölünsün, yalnız ayar mı? | Yalnız ayar (YÖNTEM:360); eşik kümesi büyür |
-| Pozitifle bağlı kontrol kuralı kodlansın mı? | Kodlansın; yetişmezse uygulanmadığı kayda yazılsın |
-| G4b 700'e ulaşmadan dondurulsun mu? | Evet; ulaşılan boyut yazılsın. W52 dahil edilecekse F'den önce kurulsun |
-| Taban oran ölçülemezse 0,001 kalsın mı? | Ölçüm denensin; olmazsa 0,001 "varsayım" diye kalsın, kural değişikliği kaydedilsin |
-| Veri hangi özetle sabitlensin? | F günü veritabanı yedeği alınsın, SHA-256'sı commit edilsin |
-| Yabancı marka listesi FSB belgesiyle bir kez karşılaştırılsın mı? | Evet, dondurmadan önce |
+| Kilitli test ve eşik, F'de dondurulmuş üyelerle | Kodda var (`dataCutoff`). F'den sonra eklenen üye yalnızca ileriye dönük teste girer |
+| F'den önceki G4b üyeleri yalnızca ayar | Kodda var. Referansı [F, F+120] içinde olan üye kilitli teste girer (pencere kodda 120 gün) |
+| Pozitifle bağlı kontrol ayrı tabaka | **Uygulanmayacak** (2026-12-31). Raporda "uygulanmadı" yazar; yanlış alarm oranı biraz yüksek çıkabilir |
+| Günlük alarm sayısı | Verilmez, `dailyNewDomains` boş (2027-01-01) |
+| 2026/5'in eklenmesi YÖNTEM değişiklik kaydında yok | DECISIONS'ta yazılı; YÖNTEM değişiklik kaydı hâlâ eksik |
+
+## 6. Raporda yazılacak sınırlar
+
+- Ana sonuç 48 sitelik geriye dönük testtir. Kör test değildir: siteler bültenlerden elle incelendi, adları görüldü. Oran her zaman güven aralığıyla yazılır.
+- Kilitli testte çok az site beklenir. 10'dan azsa oran yerine ham sayı yazılır, süre uzatılmaz.
+- Kilitli testte basit yöntemle (baseline) kıyas yapılamaz (2026-12-31). Kıyas geriye dönük testtedir.
+- 276 G4b üyesinin hiçbiri seçildiğinde 28 günden yeni değil, pozitiflerin ise %23'ü karar anında yeniydi. Çözülmezse: yeni sitelerde yanlış alarm ölçülmedi.
+- Zor negatifler (G3) için oran yok.
+- Taban oran 0,001 varsayımdır, ölçülmedi. Yöntemde "adında anahtar kelime geçen yeni siteler" için düşünülmüştü; bu yüzden rastgele kontrol grubuyla (G4) hesaplanan precision iyimser olabilir. Bu not her precision değerinin yanında yazılır.
+- Günlük alarm sayısı verilmez.
+- Pozitifle bağlı kontroller ayrılmadı.
+- 2026/85'teki tek kayıtta elle insan incelemesi yok. 2026/80 ve 2026/85 iki test bölmesine de girmez.
+- 10 site sınırı gerçek ad sayısını her zaman görmeyebilir (DECISIONS 2026-12-26).
+
+## 7. DNS boşluğu
+
+Bildirilen boşluklar: 2026-11-30 - 12-24 ve 12-27. Ayrıca 2026-12-28'de bazı SERVFAIL satırlarının yerine yerel zaman aşımı yazıldı. Tarihler veritabanından doğrulanmadı.
+
+- Karardan sonraki ağ bölümü 7 günlük ortak pencere kullanır ([NetworkIndex.AfterWindowDays](../../src/Fraud.Evaluation/Network/NetworkProfile.cs), DECISIONS 2026-11-29 ve 11-30). Penceresi olmayan birim tabana girmez.
+- Karardan önceki görünümde yaş sınırı yok: Boşlukta karar verilen bir pozitif için daha eski ölçüm kullanılır. Raporda sınır olarak yazılmalı.
+- Sinyaller ve eşik DNS kullanmaz. Etkilenen: `net-describe` ağ satırları ve duyarlılık satırındaki ağ kenarları.
+- `net-describe` küme bölümünde küçük sayılar için açık bir bulgu var ([THREAT_MODEL.md](../THREAT_MODEL.md) 5.7, D1, kısmen kapalı). Yayımdan önce ele alınmalı.

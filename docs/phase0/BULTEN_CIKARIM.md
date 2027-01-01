@@ -14,6 +14,8 @@ Tarih: 10 Kasım 2026
 
 **Düzeltme (2026-12-25):** Bu belgede daha önce "2026-5 listede yok" yazıyordu. Bu yanlıştı. 2026/5 bülteni var. Dosya adı `2026-5.docx.pdf` olduğu için Aşama 0 betiği onu atladı, çünkü yalnızca `2026-N.pdf` biçimini alıyordu. Kaynak: [SPK_BULTEN_TOPLAYICI.md](../research/SPK_BULTEN_TOPLAYICI.md). Bültendeki alan adlarının veriye eklenip eklenmeyeceğine henüz karar verilmedi, karar Kadircan'ın. Aşağıdaki sayıların hiçbiri değiştirilmedi ve 2026/5'i içermez.
 
+**Not (2027-01-01):** Karar verildi: 2026/5'ten onaylanan satırlar 2026-12-26'da veriye eklendi ([DECISIONS.md](../DECISIONS.md), 2026-12-26). Aşağıdaki sayılar yine eski çıkarıma aittir.
+
 | Ölçü | Sayı |
 |---|---|
 | İndirilen PDF | 78 |

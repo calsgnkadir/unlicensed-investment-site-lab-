@@ -16,11 +16,13 @@ Sürüm 2, 9 Kasım 2026. Değişikliklerin gerekçesi: [ROADMAP_REVIEW.md](ROAD
 - İnternette açık, küçük bir sonuç sayfası. Grafana internete açılmaz, rapora ekran görüntüsü ve metrik özeti girer.
 - Yöntemi, sonucu ve sınırları anlatan bir rapor (sonuç kötü çıksa bile)
 
+**Durum notları:** Aşağıdaki plan ilk hâliyle duruyor. "Durum" satırları 2027-01-01'de depoya bakılarak eklendi. Testler ve komutlar bu güncelleme sırasında çalıştırılmadı. "Kayıt yok", yapıldığını ya da yapılmadığını gösteren bir şey bulunamadı demektir.
+
 **Süre:** Haftada yaklaşık 8–10 saatle 12 hafta. Başvurular ve günlük PortSwigger çalışması durmaz. İleriye dönük test 12. haftadan sonra da sürer, 3–6 ay sonra ek rapor yazılır.
 
 ## 1. Değişmez kurallar
 
-- **Kendin yaz:** Sinyal, ölçüm ve iddia karşılaştırma kodu senin. Yapay zekâ burada öğretmendir. Altyapıda yardım alabilirsin, ama anlamadığın satır projede kalmaz.
+- **Kim yazdı:** İlk plan, sinyal, ölçüm ve iddia karşılaştırma kodunu Kadircan'ın yazmasıydı. 2026-11-15'te değişti ([DECISIONS.md](DECISIONS.md)). Sinyal ve ölçüm kodu ile altyapının büyük bölümü yapay zekâ desteğiyle geliştirildi. Kararları Kadircan verir, kuralları o koyar, DECISIONS'ta yazan yerlerde etiketleri elle kontrol eder ve kodu [learn/](learn/) rehberleriyle öğrenmektedir. CV'de ve mülakatta bu açıkça söylenir.
 - **Sadece pasif inceleme:** Üye olma, giriş yapma, form doldurma, para yatırma, açık arama yok. Hedef sitelere port veya zafiyet taraması, TLS el sıkışması yok. Sayfa çekmek gerekirse önce arşiv kullan.
 - **DNS sınırı:** DNS yalnızca herkese açık bir sunucu üzerinden, SPK listesindeki, aday ve kontrol grubundaki alan adları için ve düşük hızla sorulur.
 - **Port sınırı:** Port denetimi yalnızca kendi makinelerinde yapılır. SPK veya USOM listesindeki alan adları ve kontrol grubu için hazır pasif port verisi okunabilir, sonuç yalnızca toplu olarak yayımlanır.
@@ -33,6 +35,8 @@ Sürüm 2, 9 Kasım 2026. Değişikliklerin gerekçesi: [ROADMAP_REVIEW.md](ROAD
 - **Commit'lerde yapay zekâ co-author satırı olmaz.**
 
 ## 2. Aşama 0: Fizibilite (3–4 gün). Proje kodu yok.
+
+**Durum (2027-01-01):** Yapıldı, karar "devam" ([phase0/ASAMA0_SONUC.md](phase0/ASAMA0_SONUC.md)).
 
 Küçük deneme betikleri olabilir, ama projeye girmez. Bu aşamadaki ön test sonuçları için [ROADMAP_REVIEW.md](ROADMAP_REVIEW.md) Bölüm 2'ye bak. O test bu aşamanın yerine geçmez.
 
@@ -104,11 +108,11 @@ src/
   Fraud.Domain/          # Site, Sertifika, Karar, AğKaydı, Sinyal
   Fraud.Collectors/      # Bülten, crt.sh, Static CT, Wayback, DNS, RIPEstat, InternetDB
   Fraud.Infrastructure/  # EF Core, PostgreSQL, metrikler
-  Fraud.Signals/         # Alan adı, sertifika ve ağ sinyalleri (SEN yazarsın)
-  Fraud.Claims/          # İsteğe bağlı: İddia çıkarma ve karşılaştırma (SEN yazarsın)
-  Fraud.Evaluation/      # Ölçüm (SEN yazarsın)
+  Fraud.Signals/         # Alan adı, sertifika ve ağ sinyalleri
+  Fraud.Claims/          # İsteğe bağlı: İddia çıkarma ve karşılaştırma (yapılmadı)
+  Fraud.Evaluation/      # Ölçüm
   Fraud.Api/             # ASP.NET Core
-  Fraud.Web/             # Küçük sonuç sayfası
+  Fraud.Web/             # Küçük sonuç sayfası (yapılmadı)
 tests/
   Fraud.Signals.Tests/
   Fraud.Evaluation.Tests/
@@ -118,6 +122,8 @@ docs/
   METHODOLOGY.md, DATA_SOURCES.md, THREAT_MODEL.md, DECISIONS.md, AI_USAGE.md
 ```
 
+**Durum (2027-01-01):** `METHODOLOGY.md` ve `AI_USAGE.md` yazılmadı. Yöntem şimdilik [DECISIONS.md](DECISIONS.md) ve [research/KONTROL_GRUBU_YONTEMI.md](research/KONTROL_GRUBU_YONTEMI.md) içinde.
+
 **Tablolar:** domains, official_actions, certificates, archive_snapshots, dns_snapshots, ip_asn_snapshots, port_snapshots, signals, evaluation_results, collection_log
 
 Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata, "kayıt yok" olarak yazılmaz.
@@ -125,6 +131,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 ## 4. Yol haritası
 
 ### Hafta 1: Temel yapı ve resmi veri
+
+**Durum (2027-01-01):** Yapıldı (solution, Docker Compose, CI tanımı, veri yükleme, ad temizleme). CI'ın yeşil olduğu bu güncellemede ayrıca doğrulanmadı.
 
 - Solution yapısı, Docker Compose, PostgreSQL, CI
 - Aşama 0'daki CSV'yi veritabanına yükleme
@@ -134,6 +142,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 **Bitti sayılır:** `docker compose up` ile sistem açılıyor, CI yeşil, Aşama 0 kayıtları düzgün yükleniyor.
 
 ### Hafta 2: Veri toplayıcılar
+
+**Durum (2027-01-01):** Yapıldı (toplayıcılar, güvenli çekici, `quality-report`, SSRF testleri). SPK bülten toplayıcısı sonradan eklendi (2026-12-25).
 
 - crt.sh ve Wayback toplayıcıları, `BackgroundService` ile
 - Hız sınırı, hata olunca tekrar deneme, önbellek, loglama
@@ -149,6 +159,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 
 ### Hafta 3: Sertifika logu istemcisi
 
+**Durum (2027-01-01):** Kısmen. Static CT istemcisi ve Merkle testleri yazıldı. 72 saatlik kesintisiz çalışma kaydı yok, ölçülmüş bir kapsama oranı da depoda yok.
+
 - Static CT istemcisi: İmzalı ağaç başı (checkpoint), tile okuma, X.509 alanları
 - Merkle kanıtı doğrulama, atlanan kayıt tespiti
 - Canlı akış, yalnızca finans kelimesi geçen adayların saklanması
@@ -157,6 +169,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 **Bitti sayılır:** Akış 72 saat kendi başına çalışıyor, kapsama oranı biliniyor, Merkle testleri geçiyor.
 
 ### Hafta 4: DNS, ASN ve port kayıtları
+
+**Durum (2027-01-01):** Yapıldı (DNS istemcisi, fuzz testleri, RIPEstat, InternetDB). Günlük kayıtlarda boşluk var: 2026-11-30 – 12-24 ve 12-27.
 
 - DNS istemcisi: UDP paketini C# ile kur ve çöz, kayıt türleri, TTL, NXDOMAIN, kesik cevapta TCP'ye geçiş. Bunu kendin yazmanı öneririm, en çok burada öğrenirsin.
 - RIPEstat ile IP'den ASN ve prefix. Şartlara uy, `sourceapp` ekle, raporda kaynak göster.
@@ -168,6 +182,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 
 ### Hafta 5: Veri izleme
 
+**Durum (2027-01-01):** Kısmen. Metrikler, Grafana paneli, uyarı kuralları (`promtool` testli) ve port denetimi yazıldı. "Bitti sayılır" maddesindeki canlı uyarı denemelerinin (toplayıcıyı durdurma, fazladan port açma) kaydı yok.
+
 - Metrikler: Veri tazeliği, log gerisinde kalma süresi, DNS hata oranı, gecikme, tekrar deneme sayısı, günlük aday sayısı
 - Grafana paneli ve uyarılar
 - Kendi sunucunun port denetimi: Beklenen liste ile gerçek durum karşılaştırılır, fark varsa uyarı çıkar
@@ -176,6 +192,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 **Bitti sayılır:** Toplayıcı bilerek durdurulunca uyarı geliyor. Sunucuda fazladan port açılınca uyarı geliyor. Grafana'da alan adı görünmüyor.
 
 ### Hafta 6: Ölçüm altyapısı (sinyalden ÖNCE)
+
+**Durum (2027-01-01):** Kod yazıldı (bölme, metrikler, taahhüt, kilit, kontrol grupları). 2027-01-01 kararlarıyla bazı yerleri değişti. Kilitli test penceresi artık "yaklaşık 4 hafta" değil, sabit 120 gündür (F+120). Geçmiş veri testi ana sonuçtur ve "geriye dönük test" diye anılır, kör test değildir.
 
 Önce sınavı yaz, sonra modeli. Böylece sonuca göre kural uydurmazsın.
 
@@ -205,6 +223,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 
 ### Hafta 7: Alan adı ve sertifika sinyalleri
 
+**Durum (2027-01-01):** Kısmen. Sinyaller, baseline ve ablasyon kodu yazıldı. Gerçek veride sonuç alınmadı, bu yüzden baseline ile kıyas raporu yok. ML.NET modeli yapılmadı. 2027-01-01 kararıyla baseline toplam puandan çıkar, yalnızca kıyas için kalır.
+
 - **Basit referans (baseline):** Alan adı "yatırım, borsa, kripto, forex, trade" gibi kelimeler içeriyor mu? Daha karmaşık her yöntem bunu geçmek zorunda.
 - 2–3 sinyalle başla, az sinyali iyi ölç. Adaylar: Marka benzerliği (yerli ve yabancı kurumlar), yeni sertifika ve finans kelimesi, kısa sürede çok sertifika, numaralı adlar.
 - Baseline geçilirse basit bir model dene (ML.NET). Etiketli veri az olduğu için derin öğrenme yok.
@@ -213,6 +233,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 **Bitti sayılır:** Tüm sinyaller baseline ile kıyaslanmış, işe yaramayanlar da raporda.
 
 ### Hafta 8: Ağ analizi ve eşikleri dondurma
+
+**Durum (2027-01-01):** Kısmen. Ağ betimlemesi, küme analizi ve bildirim politikası hazır. Küme sonucu yayımlanmadı, kurallar ve eşik dondurulmadı ([evaluation/DONDURMA_KONTROL.md](evaluation/DONDURMA_KONTROL.md)).
 
 - Ağ özellikleri ve betimleyici analiz: Engellenen siteler belirli ağlarda toplanıyor mu? Kontrol grubundan farklı mı? DNS ve port örüntüleri nasıl?
 - Basit küme analizi: Sertifika ve ad benzerliği, ağ bilgisi. CDN arkasındakiler "aynı ağ" kümesine girmez.
@@ -223,6 +245,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 
 ### Hafta 9: İleriye dönük test ve dayanıklılık
 
+**Durum (2027-01-01):** Başlamadı. Canlı adayları puanlayan komut yok, zaman damgası kök listesi boş. Dayanıklılık testi yapılmadı.
+
 - Dondurulmuş kuralları canlı akıştan gelen yeni kayıtlarda çalıştır. Logları geriye dönük taramak çıkarıldı: Tek logda 6–12 ay kabaca 1–2 milyar kayıt eder ([DATA_SOURCES.md](DATA_SOURCES.md)). Bu yüzden eşleşme az çıkabilir, test 12. haftadan sonra da sürer.
 - Taahhüdü tarihli olarak yayımla, liste gizli kalır.
 - Dayanıklılık: Docker içinde kendi toplayıcına gecikme ve paket kaybı ver, kapsama ve toparlanma süresini ölç. Hedef sitelere değil, yalnızca kendi test ortamına.
@@ -230,6 +254,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 **Bitti sayılır:** İlk taahhüt zaman damgalı. Dayanıklılık raporu rakamlarıyla yazılı.
 
 ### Hafta 10: API ve sonuç sayfası
+
+**Durum (2027-01-01):** Başlamadı. API'de yalnızca health check uçları ve bir özet ucu (`/api/official-actions/summary`) var. Sonuç sayfası yok.
 
 - API uçları: `GET /actions`, `GET /domains/{name}`, `GET /clusters`, `GET /evaluation/latest`
 - Sayfalama, ProblemDetails, OpenAPI
@@ -243,6 +269,8 @@ Her ağ kaydında zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata
 
 ### Hafta 11: Güvenlik ve yayına alma
 
+**Durum (2027-01-01):** Kısmen. `THREAT_MODEL.md` ve güvenlik testleri var. Panel olmadığı için panel maddeleri yapılmadı. Yayına alma yapılmadı. CodeQL ve bağımlılık taraması yok.
+
 XSS bilgin burada gerçekten işe yarıyor: Panel, güvenilmez sitelerden gelen başlıkları ve metinleri gösteriyor. Yani bu projede stored XSS riski gerçek.
 
 - Güvenilmez içerik panele sadece kodlanmış metin olarak basılır. `MarkupString` yok. `javascript:` bağlantısı, CSV formül enjeksiyonu ve log enjeksiyonu test edilir.
@@ -255,6 +283,8 @@ XSS bilgin burada gerçekten işe yarıyor: Panel, güvenilmez sitelerden gelen 
 **Bitti sayılır:** Sayfa açık bir adreste çalışıyor, XSS ve SSRF testleri CI'da yeşil.
 
 ### Hafta 12: Son test ve ara rapor
+
+**Durum (2027-01-01):** Başlamadı. Kilitli test F+120 günden önce çalışamaz, yani sonucu bu haftadan sonraya kalır.
 
 - Geçmiş veri testini ve kilitli testi birer kez çalıştır, ayrı raporla.
 - İleriye dönük testin ara sonucunu açıkla: Resmi eşleşmeleri Merkle kanıtıyla göster, diğer adları açıklama. Test sürer.
@@ -288,6 +318,8 @@ XSS bilgin burada gerçekten işe yarıyor: Panel, güvenilmez sitelerden gelen 
 ## 6. Zaman kalırsa
 
 Bu modüller ana planda değildir. Yapılmazsa raporda "yapılmadı" yazar.
+
+**Durum (2027-01-01):** Bu bölümdeki işlerin hiçbiri yapılmadı (`Fraud.Claims` projesi yok).
 
 - **Lisans iddiaları:** Site "SPK lisanslı" diyor, ama resmi kurum listesinde var mı? Kural tabanlı Türkçe çıkarma, en az 100 elle etiketli cümle, her sonuç türü için precision ve recall. Sonuç türleri: Uyuşuyor, Çelişiyor, Bulunamadı (tek başına kanıt değil), Belirsiz.
 - **Halka arz iddiaları:** İddia, yazıldığı tarihte resmi kayıtla uyuşuyor mu? Başvuru ile onayı, taslak ile onaylı izahnameyi, söylenti ile kesin ifadeyi ayır. Ad eşleşme hatasını doğrudan "çelişiyor" sayma. Tarihi belli olmayan sayfa "belirsiz"dir.

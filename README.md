@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/calsgnkadir/unlicensed-investment-site-lab-/actions/workflows/ci.yml/badge.svg)](https://github.com/calsgnkadir/unlicensed-investment-site-lab-/actions/workflows/ci.yml)
 
-**Türkçe özet:** SPK'nın erişim engeli getirdiği yatırım siteleri, karardan önce halka açık teknik izlerinden (sertifika, arşiv, DNS, ağ) fark edilebilir miydi? Bu depo, bu soruyu ölçerek cevaplamaya çalışan bir araştırma laboratuvarı ve .NET backend projesidir. Ürün değildir, yatırım tavsiyesi değildir. Henüz tespit veya precision sonucu yok; kontrol gruplarının ilk dondurmaları yapıldı, kilitli test bekliyor.
+**Türkçe özet:** SPK'nın erişim engeli getirdiği yatırım siteleri, karardan önce halka açık teknik izlerinden (sertifika, arşiv, DNS, ağ) fark edilebilir miydi? Bu depo, bu soruyu ölçerek cevaplamaya çalışan bir araştırma laboratuvarı ve .NET backend projesidir. Ürün değildir, yatırım tavsiyesi değildir. Henüz tespit veya precision sonucu yok. Kontrol grubu listeleri kuruldu, ama sinyal kuralları ve eşik henüz dondurulmadı.
 
 ---
 
@@ -56,7 +56,7 @@ Layout (`src/`):
 | `Fraud.Infrastructure` | EF Core / PostgreSQL, SSRF-safe fetcher, observability |
 | `Fraud.Signals` | Domain-name and certificate signals, keyword baseline |
 | `Fraud.Evaluation` | Splits, metrics, commitments, locked-run guard |
-| `Fraud.Api` | ASP.NET Core API |
+| `Fraud.Api` | ASP.NET Core API: health checks and one summary endpoint |
 
 Tests: `tests/Fraud.Integration.Tests` (Testcontainers), `tests/Fraud.Security.Tests`, `tests/Fraud.Evaluation.Tests`, `tests/Fraud.Signals.Tests`.
 
@@ -74,11 +74,15 @@ Tests: `tests/Fraud.Integration.Tests` (Testcontainers), `tests/Fraud.Security.T
 
 All numbers are aggregate. No domain names or IPs are published. The label is "on the SPK block list", not "fraud".
 
-**Phase 0 (feasibility, 2026-11-13).** Source: `docs/phase0/ASAMA0_SONUC.md`.
+**Phase 0 (feasibility, 2026-11-13).** Source: [docs/phase0/ASAMA0_SONUC.md](docs/phase0/ASAMA0_SONUC.md). The numbers in the first three bullets describe the original dataset of that day.
 
-- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**. Bulletin 2026/5 was missed because of its file name and is not in these numbers (noted 2026-12-25). It was reviewed and added on 2026-12-26: the dataset now has 186 records from 22 bulletins and 182 distinct domains. Recomputed on 2026-12-27: certificate before the decision 182 / 182, median gap 143 days (quartiles 28 and 355), pre-decision archived page with HTTP 200 84 / 182. The conclusions did not change. The numbers below describe the original 171.
+- 78 SPK bulletins of 2026 scanned; 175 records from 21 bulletins; **171 distinct domains**.
 - Certificate before the decision date: **171 / 171**. Median gap between first certificate and decision: **148 days** (quartiles 36 and 380; range 2 to 5961 days).
 - Limits: this is a weak gate, not evidence of detection. Phase 0 had no control group, so the false alarm rate is not measured; controls will also have certificates nearly 100% of the time. About 26% of domains (44 / 171) have a first certificate older than a year, so "first certificate" often does not mean "site launch". 171 domains from one country, one agency and one year is a small sample.
+
+**Update (recomputed 2026-12-27).** Bulletin 2026/5 had been missed because of its file name. After it was reviewed and added, the dataset had 186 records and 182 distinct domains from 22 bulletins. Certificate before the decision: 182 / 182. Median gap: 143 days (quartiles 28 and 355). Pre-decision archived page with HTTP 200: 84 / 182. The conclusions did not change, and the same limits apply (no control group, false alarm rate not measured).
+
+**Dataset today.** 194 approved official records: the 186 above plus 8 from bulletins 2026/80 and 2026/85 (approved 2027-01-01). Seven of the 8 were checked by hand against the bulletin PDF; the 2026/85 record was only compared with separately extracted PDF text and had no manual human review. These 8 enter neither tuning nor the historical test.
 
 **Archive content (sample).** Source: same document.
 
@@ -93,13 +97,15 @@ All numbers are aggregate. No domain names or IPs are published. The label is "o
 - Of 316 public IPs from DoH answers, 293 (93%) are in cloud or CDN networks, so hosting and port signals will only mean something for the small non-CDN group. Passive port data exists for 208 of 316 IPs.
 - Limits: one day, one location, one provider; descriptive only, not comparable to controls yet.
 
-**No detection or precision results yet; control groups and locked test pending.** There is no recall, precision, false alarm rate or lead-time figure in this repository, and none should be read into the numbers above.
+**DNS gaps in later collection.** No DNS measurements were taken from 2026-11-30 to 2026-12-24 (the network service was stopped for a control build and not restarted) or on 2026-12-27 (scheduling bug, fixed). On 2026-12-28 some server-error rows were overwritten by local timeouts. None of this can be recovered.
+
+**No detection or precision results yet.** There is no recall, precision, false alarm rate or lead-time figure in this repository, and none should be read into the numbers above.
 
 ## Security
 
 The threat model is in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): malicious site content, SSRF, stored XSS (future dashboard), malicious DNS answers, fake log data, data poisoning, false accusation, private-list leakage.
 
-Multi-round review found **41 numbered findings**, all marked closed in the document (11 from the weeks 1-2 audit, plus 9 network, 6 monitoring, 13 evaluation and 2 control-group findings), each with a regression test. The document also lists the remaining open risks, for example: the API and collectors share one database role, base images are not digest-pinned, and CI has no dependency scanning or CodeQL yet. "Closed" means the issue was fixed and tested by us, not that the code is proven secure.
+As of 2027-01-01 the document lists **49 numbered findings** from several review rounds: 11 from the weeks 1-2 audit, 9 network, 6 monitoring, 13 evaluation, 2 control-group, 1 locked-run input (S1), 4 bulletin collector (B1-B4) and 3 about indirect identification in the network report (D1-D3). All are marked closed except D1, which is only partly closed; D3 is handled by a publication rule rather than code. The document also lists remaining open risks, for example: the API and collectors share one database role, base images are not digest-pinned, and CI has no dependency scanning or CodeQL yet. "Closed" means the issue was fixed and tested by us, not that the code is proven secure.
 
 ## Ethics and privacy
 
@@ -110,25 +116,32 @@ Multi-round review found **41 numbered findings**, all marked closed in the docu
 
 ## Status and roadmap
 
-Weeks 1-8 code is done: data foundation, collectors, CT client, DNS/ASN/port records, monitoring, evaluation harness, domain and certificate signals with a keyword baseline and ablation, network description, clustering, and the notification policy ([docs/BILDIRIM_POLITIKASI.md](docs/BILDIRIM_POLITIKASI.md)). Code being done does not mean anything has been detected: **no detection results yet.**
+**Written (weeks 1-8):** data foundation, collectors, CT client, DNS/ASN/port records, monitoring, the SPK bulletin collector, evaluation harness, domain and certificate signals with a keyword baseline and ablation, network description, clustering, and the notification policy ([docs/BILDIRIM_POLITIKASI.md](docs/BILDIRIM_POLITIKASI.md)). Code being written does not mean anything has been measured.
 
-Control groups frozen so far (commitments in [docs/evaluation/commitments/](docs/evaluation/commitments/)); these are set sizes, not results, so no false alarm rate applies yet:
+**Not done:** the signal rules and threshold are **not frozen**; neither the retrospective test nor the locked test has been run. The result page (Blazor) does not exist. The API has only health checks and one summary endpoint (`/api/official-actions/summary`). The forward test has not started. A record of a 72-hour unattended CT follower run, live alarm drills and a resilience test are missing. Week-by-week status: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+**Evaluation plan** (decisions of 2027-01-01 in [docs/DECISIONS.md](docs/DECISIONS.md); coded and tested on synthetic data only):
+
+- The main result will be a **retrospective test on 48 sites** (bulletins 2026/20-77). It is **not a blind test**: the sites were reviewed by hand from the bulletins and their names were seen. It will always be reported with a confidence interval, which will be wide.
+- The **locked test** window is a fixed **120 days** after the freeze date and is not extended. With fewer than 10 sites, raw counts are reported instead of rates.
+- The summed score uses the brand, new-certificate-plus-lexicon and certificate-burst signals. The keyword **baseline is only a comparator**.
+- The evidence-report command-line tool and the forward-test scoring command are not built. The forward test is meant to continue after the project report; with few expected matches it will give raw counts rather than percentages.
+
+Control group lists built so far (commitments in [docs/evaluation/commitments/](docs/evaluation/commitments/)); these are set sizes, not results, so no false alarm rate applies:
 
 | Group | Names |
 |---|---|
 | G1 | 66 |
 | G2 | 106 |
-| G4a | 300 |
-| G4b, weeks 47 and 48 of 2026 | 46 + 46 |
 | G3, weeks 47 and 48 of 2026 | 5 + 0 |
+| G4a | 300 |
+| G4b, weeks 47 to 52 of 2026 | 276 |
 
-The G3a precondition trial failed (too few names in all 3 attempts).
+Limits of these groups:
 
-**Data limit: DNS gap.** No DNS measurements were taken from 2026-11-30 to 2026-12-24, because the network service was stopped for a control build and not restarted. The gap cannot be filled afterwards.
-
-Next: the SPK bulletin collector, rule freeze, the forward test and an evidence-report command-line tool. Then the API and result page, and the final report. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
-
-The forward test continues after the project report, and with few expected matches the report will give raw counts rather than percentages.
+- None of the 276 G4b names was newer than 28 days when selected, while about 23% of the SPK sites in the original dataset were that new at decision time. The cause was investigated on 2027-01-01 and not resolved, so false alarms on newly created sites are **not measured**.
+- G3 (new sites with finance words, the hardest negatives) was dropped from week 51 on and will not yield a rate. The G3a precondition trial failed (too few names in all 3 attempts).
+- The base rate of 0.001 used for adjusted precision is an **assumption, not a measurement**, and may make precision look better than it is.
 
 ## Running it
 
@@ -145,8 +158,8 @@ Linux deployment for the 24/7 CT follower, daily network records, monitoring and
 
 ## Development note
 
-Developed with AI assistance; design decisions, verification and every line are reviewed and documented (see [docs/DECISIONS.md](docs/DECISIONS.md), [docs/learn/](docs/learn/)).
+The signal and evaluation code and much of the infrastructure code were developed with AI assistance. Kadircan makes the decisions, sets the rules and reviews labels by hand where [docs/DECISIONS.md](docs/DECISIONS.md) says so, and is studying the code with the guides in [docs/learn/](docs/learn/).
 
 ## License
 
-License: TBD
+Code and documentation: MIT, see [LICENSE](LICENSE). Third-party data keeps its own terms: the [Public Suffix List](https://publicsuffix.org/list/) copy in this repository (MPL 2.0), SPK bulletins, and the source lists and services used to build the control groups and network records (see [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)).

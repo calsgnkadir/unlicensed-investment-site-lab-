@@ -46,6 +46,8 @@ Gerekçe:
 3. İş yükünü sınırlamak için eşik yüksek tutulur ve bildirim sayısı küçük kalır. Eşik, dondurulmuş sinyal kurallarının dışında, test başlamadan **tarihli** bir not olarak yazılır. Eşiği testin sonucuna göre değiştirmek yasak (kural 7).
 4. Eşik tutturulamıyorsa veya kanal doğrulanamıyorsa, varsayılan A'dır (bildirme). Bu sonucu raporda açıkça yazılır.
 
+**Not (2027-01-01):** Aşağıdaki öneri 2026-11-24'te karara bağlandı, geçerli metin Bölüm 6'dadır.
+
 Önerilen eşik (taslak, Kadircan karar verecek): Aday, dondurulmuş kurallarla işaretlenmiş olmalı **ve** elle, pasif kaynaklardan (arşiv kaydı, sertifika kaydı) bakıldığında içerikte karar verici bir kanıt görülmeli. Yalnızca skor tek başına yetmez. Eşik sayısı: [N], henüz ölçülmedi.
 
 ## 5. Her seçimde zorunlu önlemler
@@ -78,6 +80,8 @@ Gerekçe:
    - Eşik, kuralların dondurulduğu commit ile aynı gün tarihlenir.
 
 ## 7. Kadircan'ın cevaplaması gereken sorular (ilk liste)
+
+**Not (2027-01-01):** Bu liste geçmiş kaydıdır. 2026-11-24'te cevaplananlar ve cevapsız kalanlar için geçerli varsayılanlar Bölüm 6'dadır.
 
 1. **Seçenek hangisi?**
    - a) A: Hiç bildirme

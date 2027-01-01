@@ -71,9 +71,11 @@ Kullanılırsa kurallar şöyle olur:
 | İş | Kim |
 |---|---|
 | Static CT, RIPEstat, InternetDB toplayıcıları, izleme | Altyapı kodu, her satırı anlaşılır |
-| DNS paket kurma ve çözme | Korumalı alan değil, ama öğrenme değeri yüksek. Kadircan'ın kendisinin yazmasını öneririm |
-| Ağdan özellik çıkarma (`Fraud.Signals`) ve karşılaştırma (`Fraud.Evaluation`) | Yalnızca Kadircan |
+| DNS paket kurma ve çözme | Altyapı kodu. Öğrenme değeri yüksek, okuma rehberi: [HAFTA4_DNS_OKUMA.md](HAFTA4_DNS_OKUMA.md) |
+| Ağdan özellik çıkarma (`Fraud.Signals`) ve karşılaştırma (`Fraud.Evaluation`) | Yapay zekâ desteğiyle geliştirilir; kurallar Kadircan'ın (aşağıdaki not) |
 | Saldırgan DNS girdisi ve parser testleri | Güvenlik test projesi |
+
+**Not (2027-01-01):** İlk plan, DNS kodunu ve sinyal ile ölçüm kodunu Kadircan'ın yazmasını öngörüyordu. Sinyal ve ölçüm için bu 2026-11-15'te değişti ([DECISIONS.md](DECISIONS.md)). Bu kod ve altyapının büyük bölümü yapay zekâ desteğiyle geliştirildi. Kararları Kadircan verir ve kodu [learn/](learn/) rehberleriyle öğrenmektedir.
 
 Yeni tablolar: `dns_snapshots`, `ip_asn_snapshots`, `port_snapshots`. Her kayıtta zaman, kaynak, ölçüm konumu ve hata durumu zorunludur. Hata, "kayıt yok" olarak yazılmaz.
 
